@@ -23,7 +23,13 @@ import { validateProviderEndpoint } from "@searchhub/providers";
 
 import type { AdminAuthService } from "./admin-auth.js";
 import type { AppEnvironment } from "./app.js";
-import { buildProviderRoutes, createSecretBox, writeAudit } from "./repositories.js";
+import {
+  apiTokenSecretAad,
+  buildProviderRoutes,
+  createSecretBox,
+  credentialSecretAad,
+  writeAudit
+} from "./repositories.js";
 import type { ApplicationServices } from "./services.js";
 
 const ProviderPatchSchema = z
@@ -215,6 +221,14 @@ export function createAdminRoutes(
       })
     });
   });
+
+  app.get("/integration", (context) =>
+    context.json({
+      public_origin: services.config.PUBLIC_ORIGIN.replace(/\/$/, ""),
+      mcp_enabled: services.config.MCP_ENABLED,
+      mcp_path: services.config.MCP_PATH
+    })
+  );
 
   app.get("/providers-status", async (context) =>
     context.json({
@@ -468,7 +482,7 @@ export function createAdminRoutes(
       const id = randomUUID();
       const alias = body.alias?.trim() || `Key ${id.slice(0, 8)}`;
       const box = createSecretBox(services.config);
-      const encryptedSecret = box.encrypt(body.secret, `credential:${instance.id}:${id}`);
+      const encryptedSecret = box.encrypt(body.secret, credentialSecretAad(instance.id, id));
       const [row] = await services.database
         .insert(providerCredentials)
         .values({
@@ -501,6 +515,28 @@ export function createAdminRoutes(
     }
   });
 
+  app.get("/credentials/:id/secret", async (context) => {
+    const row = await services.database.query.providerCredentials.findFirst({
+      where: eq(providerCredentials.id, context.req.param("id"))
+    });
+    if (!row)
+      return context.json({ error: { code: "not_found", message: "Credential not found" } }, 404);
+    try {
+      const secret = createSecretBox(services.config).decrypt(
+        row.encryptedSecret,
+        row.encryptionVersion,
+        credentialSecretAad(row.providerInstanceId, row.id)
+      );
+      await enqueueAudit(services, context, "credential.reveal", "credential", row.id);
+      return context.json({ secret }, 200, { "Cache-Control": "no-store", Pragma: "no-cache" });
+    } catch {
+      return context.json(
+        { error: { code: "secret_unavailable", message: "Credential secret is unavailable" } },
+        409
+      );
+    }
+  });
+
   app.patch("/credentials/:id", async (context) => {
     try {
       const body = CredentialPatchSchema.parse(await context.req.json());
@@ -511,7 +547,7 @@ export function createAdminRoutes(
         return context.json({ error: { code: "not_found", message: "Credential not found" } }, 404);
       const box = createSecretBox(services.config);
       const encrypted = body.secret
-        ? box.encrypt(body.secret, `credential:${existing.providerInstanceId}:${existing.id}`)
+        ? box.encrypt(body.secret, credentialSecretAad(existing.providerInstanceId, existing.id))
         : undefined;
       const [row] = await services.database
         .update(providerCredentials)
@@ -786,37 +822,50 @@ export function createAdminRoutes(
     return context.json({ log: row });
   });
 
-  app.get("/tokens", async (context) =>
-    context.json({
-      tokens: await services.database
-        .select({
-          id: apiTokens.id,
-          name: apiTokens.name,
-          token_prefix: apiTokens.tokenPrefix,
-          scopes: apiTokens.scopes,
-          allowed_providers: apiTokens.allowedProviders,
-          rpm_limit: apiTokens.rpmLimit,
-          daily_limit: apiTokens.dailyLimit,
-          monthly_limit: apiTokens.monthlyLimit,
-          enabled: apiTokens.enabled,
-          expires_at: apiTokens.expiresAt,
-          last_used_at: apiTokens.lastUsedAt,
-          created_at: apiTokens.createdAt
-        })
-        .from(apiTokens)
-        .orderBy(desc(apiTokens.createdAt))
-    })
-  );
+  app.get("/tokens", async (context) => {
+    const rows = await services.database
+      .select({
+        id: apiTokens.id,
+        name: apiTokens.name,
+        token_prefix: apiTokens.tokenPrefix,
+        encrypted_secret: apiTokens.encryptedSecret,
+        scopes: apiTokens.scopes,
+        allowed_providers: apiTokens.allowedProviders,
+        rpm_limit: apiTokens.rpmLimit,
+        daily_limit: apiTokens.dailyLimit,
+        monthly_limit: apiTokens.monthlyLimit,
+        enabled: apiTokens.enabled,
+        expires_at: apiTokens.expiresAt,
+        last_used_at: apiTokens.lastUsedAt,
+        created_at: apiTokens.createdAt
+      })
+      .from(apiTokens)
+      .orderBy(desc(apiTokens.createdAt));
+    return context.json({
+      tokens: rows.map(({ encrypted_secret: encryptedSecret, ...row }) => ({
+        ...row,
+        secret_available: Boolean(encryptedSecret)
+      }))
+    });
+  });
   app.post("/tokens", async (context) => {
     try {
       const body = TokenCreateSchema.parse(await context.req.json());
       const generated = generateApiToken();
+      const id = randomUUID();
+      const encrypted = createSecretBox(services.config).encrypt(
+        generated.token,
+        apiTokenSecretAad(id)
+      );
       const [row] = await services.database
         .insert(apiTokens)
         .values({
+          id,
           name: body.name,
           tokenPrefix: generated.prefix,
           tokenHash: generated.hash,
+          encryptedSecret: encrypted.ciphertext,
+          encryptionVersion: encrypted.version,
           scopes: body.scopes,
           allowedProviders: body.allowed_providers,
           rpmLimit: body.rpm_limit,
@@ -838,6 +887,64 @@ export function createAdminRoutes(
     } catch (error) {
       return errorResponse(context, error);
     }
+  });
+  app.get("/tokens/:id/secret", async (context) => {
+    const row = await services.database.query.apiTokens.findFirst({
+      where: eq(apiTokens.id, context.req.param("id"))
+    });
+    if (!row)
+      return context.json({ error: { code: "not_found", message: "Token not found" } }, 404);
+    if (!row.encryptedSecret || !row.encryptionVersion)
+      return context.json(
+        {
+          error: {
+            code: "secret_unavailable",
+            message: "This token predates encrypted token storage and cannot be recovered"
+          }
+        },
+        409
+      );
+    try {
+      const secret = createSecretBox(services.config).decrypt(
+        row.encryptedSecret,
+        row.encryptionVersion,
+        apiTokenSecretAad(row.id)
+      );
+      await enqueueAudit(services, context, "token.reveal", "api_token", row.id);
+      return context.json({ secret }, 200, { "Cache-Control": "no-store", Pragma: "no-cache" });
+    } catch {
+      return context.json(
+        { error: { code: "secret_unavailable", message: "Token secret is unavailable" } },
+        409
+      );
+    }
+  });
+  app.post("/tokens/:id/regenerate", async (context) => {
+    const row = await services.database.query.apiTokens.findFirst({
+      where: eq(apiTokens.id, context.req.param("id"))
+    });
+    if (!row)
+      return context.json({ error: { code: "not_found", message: "Token not found" } }, 404);
+    const generated = generateApiToken();
+    const encrypted = createSecretBox(services.config).encrypt(
+      generated.token,
+      apiTokenSecretAad(row.id)
+    );
+    await services.database
+      .update(apiTokens)
+      .set({
+        tokenPrefix: generated.prefix,
+        tokenHash: generated.hash,
+        encryptedSecret: encrypted.ciphertext,
+        encryptionVersion: encrypted.version,
+        updatedAt: new Date()
+      })
+      .where(eq(apiTokens.id, row.id));
+    await enqueueAudit(services, context, "token.regenerate", "api_token", row.id);
+    return context.json({ secret: generated.token }, 200, {
+      "Cache-Control": "no-store",
+      Pragma: "no-cache"
+    });
   });
   app.delete("/tokens/:id", async (context) => {
     const [row] = await services.database

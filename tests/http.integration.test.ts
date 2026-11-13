@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 
-import { hashPassword } from "../packages/auth/src/index.js";
+import { generateApiToken, hashPassword } from "../packages/auth/src/index.js";
 import {
   adminUsers,
   apiTokens,
@@ -40,6 +40,7 @@ describe("HTTP application integration", () => {
       DATABASE_PATH: databasePath,
       ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
       SESSION_SECRET: "test-session-secret-that-is-at-least-32-characters",
+      PUBLIC_ORIGIN: "http://localhost:8080",
       TRUSTED_ORIGINS: "http://localhost:5173,http://localhost:8080",
       MIGRATIONS_PATH: "migrations",
       WEB_ROOT: webRoot
@@ -104,6 +105,27 @@ describe("HTTP application integration", () => {
     const payload = (await created.json()) as { token: { id: string; plaintext: string } };
     integrationToken = payload.token.plaintext;
     integrationTokenId = payload.token.id;
+    const storedToken = await database.db.query.apiTokens.findFirst({
+      where: eq(apiTokens.id, integrationTokenId)
+    });
+    expect(storedToken?.encryptedSecret).toMatch(
+      /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
+    );
+    expect(storedToken?.encryptedSecret).not.toContain(integrationToken);
+    const revealedToken = await app.request(`/api/admin/v1/tokens/${integrationTokenId}/secret`, {
+      headers: { Cookie: `sh_session=${session}` }
+    });
+    expect(revealedToken.status).toBe(200);
+    expect(revealedToken.headers.get("cache-control")).toBe("no-store");
+    expect(((await revealedToken.json()) as { secret: string }).secret).toBe(integrationToken);
+    const tokenList = await app.request("/api/admin/v1/tokens", {
+      headers: { Cookie: `sh_session=${session}` }
+    });
+    expect(
+      (
+        (await tokenList.json()) as { tokens: { id: string; secret_available: boolean }[] }
+      ).tokens.find((token) => token.id === integrationTokenId)?.secret_available
+    ).toBe(true);
     const sameOriginCapabilities = await app.request(
       "http://100.64.1.99:8080/api/v1/capabilities",
       {
@@ -133,6 +155,16 @@ describe("HTTP application integration", () => {
     });
     expect(overview.status).toBe(200);
     expect(((await overview.json()) as { providers: { total: number } }).providers.total).toBe(26);
+
+    const integration = await app.request("/api/admin/v1/integration", {
+      headers: { Cookie: `sh_session=${session}` }
+    });
+    expect(integration.status).toBe(200);
+    expect(await integration.json()).toEqual({
+      public_origin: "http://localhost:8080",
+      mcp_enabled: true,
+      mcp_path: "/mcp"
+    });
 
     const originBlocked = await app.request("http://100.64.1.99:8080/api/v1/capabilities", {
       headers: {
@@ -181,8 +213,12 @@ describe("HTTP application integration", () => {
     const targets = providerList.slice(0, 2);
     expect(targets).toHaveLength(2);
 
-    const createdCredentials: { id: string; alias: string; provider: (typeof targets)[number] }[] =
-      [];
+    const createdCredentials: {
+      id: string;
+      alias: string;
+      secret: string;
+      provider: (typeof targets)[number];
+    }[] = [];
     try {
       for (const provider of targets) {
         const created = await app.request(
@@ -197,7 +233,11 @@ describe("HTTP application integration", () => {
         const credential = ((await created.json()) as { credential: { id: string; alias: string } })
           .credential;
         expect(credential.alias).toMatch(/^Key [0-9a-f]{8}$/);
-        createdCredentials.push({ ...credential, provider });
+        createdCredentials.push({
+          ...credential,
+          secret: `integration-test-secret-${provider.code}`,
+          provider
+        });
       }
 
       const listed = await app.request("/api/admin/v1/credentials", {
@@ -225,6 +265,12 @@ describe("HTTP application integration", () => {
             masked_secret: "••••••••"
           })
         );
+        const revealed = await app.request(`/api/admin/v1/credentials/${created.id}/secret`, {
+          headers: { Cookie: `sh_session=${session}` }
+        });
+        expect(revealed.status).toBe(200);
+        expect(revealed.headers.get("cache-control")).toBe("no-store");
+        expect(((await revealed.json()) as { secret: string }).secret).toBe(created.secret);
       }
     } finally {
       await Promise.all(
@@ -235,6 +281,51 @@ describe("HTTP application integration", () => {
           })
         )
       );
+    }
+  });
+
+  it("regenerates legacy tokens that predate reversible encrypted storage", async () => {
+    const login = await app.request("/api/admin/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password })
+    });
+    const cookiePairs = login.headers.get("set-cookie") ?? "";
+    const session = /sh_session=([^;,]+)/.exec(cookiePairs)?.[1];
+    const csrf = /sh_csrf=([^;,]+)/.exec(cookiePairs)?.[1];
+    expect(session).toBeTruthy();
+    expect(csrf).toBeTruthy();
+
+    const legacy = generateApiToken();
+    const legacyId = randomUUID();
+    await database.db.insert(apiTokens).values({
+      id: legacyId,
+      name: "Legacy integration token",
+      tokenPrefix: legacy.prefix,
+      tokenHash: legacy.hash,
+      scopes: ["search:read"]
+    });
+    try {
+      const unavailable = await app.request(`/api/admin/v1/tokens/${legacyId}/secret`, {
+        headers: { Cookie: `sh_session=${session}` }
+      });
+      expect(unavailable.status).toBe(409);
+
+      const regenerated = await app.request(`/api/admin/v1/tokens/${legacyId}/regenerate`, {
+        method: "POST",
+        headers: { Cookie: `sh_session=${session}`, "X-CSRF-Token": csrf! }
+      });
+      expect(regenerated.status).toBe(200);
+      const replacement = (await regenerated.json()) as { secret: string };
+      expect(replacement.secret).toMatch(/^sh_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+
+      const revealed = await app.request(`/api/admin/v1/tokens/${legacyId}/secret`, {
+        headers: { Cookie: `sh_session=${session}` }
+      });
+      expect(revealed.status).toBe(200);
+      expect(((await revealed.json()) as { secret: string }).secret).toBe(replacement.secret);
+    } finally {
+      await database.db.delete(apiTokens).where(eq(apiTokens.id, legacyId));
     }
   });
 

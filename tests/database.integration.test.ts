@@ -40,6 +40,12 @@ describe("SQLite schema integration", () => {
     expect(result?.count).toBe(26);
     expect(bocha?.capabilities).toContain("web_search");
     expect(bocha?.implementationStatus).toBe("simulated");
+    const apiTokenColumns = handle.client.prepare("PRAGMA table_info(api_tokens)").all() as {
+      name: string;
+    }[];
+    expect(apiTokenColumns.map((column) => column.name)).toEqual(
+      expect.arrayContaining(["encrypted_secret", "encryption_version"])
+    );
   });
   it("enables WAL mode, private file permissions, and foreign keys", async () => {
     expect(handle.client.pragma("journal_mode", { simple: true })).toBe("wal");

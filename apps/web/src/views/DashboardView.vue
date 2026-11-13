@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 
 import { request, withQuery } from "@/api";
+import { copyText } from "@/clipboard";
 import { dateLocale, t } from "@/i18n";
 
 interface Overview {
@@ -29,6 +30,11 @@ interface SearchLog {
   error_type?: string;
   created_at: string;
 }
+interface Integration {
+  public_origin: string;
+  mcp_enabled: boolean;
+  mcp_path: string;
+}
 
 const statusLabels: Record<string, string> = {
   success: "成功",
@@ -41,8 +47,66 @@ function statusLabel(status: string) {
 const range = ref("24h");
 const loading = ref(false);
 const overview = ref<Overview | null>(null);
+const integration = ref<Integration | null>(null);
 const providers = ref<ProviderStat[]>([]);
 const failures = ref<SearchLog[]>([]);
+const integrationTab = ref("codex");
+function usableOrigin(configured?: string): string {
+  if (!configured) return window.location.origin;
+  const endpoint = new URL(configured);
+  const browserHost = window.location.hostname;
+  const browserIsLocal = ["localhost", "127.0.0.1", "::1"].includes(browserHost);
+  const configuredIsLocal = ["localhost", "127.0.0.1", "::1"].includes(endpoint.hostname);
+  if (!browserIsLocal && configuredIsLocal) {
+    endpoint.protocol = window.location.protocol;
+    endpoint.hostname = browserHost;
+  }
+  return endpoint.origin;
+}
+const integrationBase = computed(() => usableOrigin(integration.value?.public_origin));
+const mcpUrl = computed(() => `${integrationBase.value}${integration.value?.mcp_path ?? "/mcp"}`);
+const restUrl = computed(() => `${integrationBase.value}/api/v1/search`);
+const codexConfig = computed(
+  () => `[mcp_servers.searchhub]
+url = "${mcpUrl.value}"
+bearer_token_env_var = "SEARCHHUB_TOKEN"
+required = false
+startup_timeout_sec = 20`
+);
+const claudeCommand = computed(
+  () => `claude mcp add --transport http searchhub "${mcpUrl.value}" \\
+  --header "Authorization: Bearer $SEARCHHUB_TOKEN"`
+);
+const genericConfig = computed(
+  () => `{
+  "mcpServers": {
+    "searchhub": {
+      "type": "streamable-http",
+      "url": "${mcpUrl.value}",
+      "headers": {
+        "Authorization": "Bearer \${SEARCHHUB_TOKEN}"
+      }
+    }
+  }
+}`
+);
+const stdioConfig = `[mcp_servers.searchhub]
+command = "pnpm"
+args = ["--filter", "@searchhub/server", "start:stdio"]
+startup_timeout_sec = 20`;
+const restCommand = computed(
+  () => `curl -H "Authorization: Bearer $SEARCHHUB_TOKEN" \\
+  -H "Content-Type: application/json" \\
+  -d '{"query":"Qwen3 architecture","strategy":"auto"}' \\
+  ${restUrl.value}`
+);
+const activeSnippet = computed(() => {
+  if (integrationTab.value === "claude") return claudeCommand.value;
+  if (integrationTab.value === "generic") return genericConfig.value;
+  if (integrationTab.value === "stdio") return stdioConfig;
+  if (integrationTab.value === "rest") return restCommand.value;
+  return codexConfig.value;
+});
 const ranges = computed(
   () =>
     [
@@ -72,18 +136,28 @@ async function load() {
   loading.value = true;
   try {
     const time = dates();
-    const [summary, providerResponse, logResponse] = await Promise.all([
+    const [summary, providerResponse, logResponse, integrationResponse] = await Promise.all([
       request<Overview>(withQuery("/api/admin/v1/stats/overview", time)),
       request<{ providers: ProviderStat[] }>(withQuery("/api/admin/v1/stats/providers", time)),
-      request<{ logs: SearchLog[] }>("/api/admin/v1/search-logs?limit=100")
+      request<{ logs: SearchLog[] }>("/api/admin/v1/search-logs?limit=100"),
+      request<Integration>("/api/admin/v1/integration")
     ]);
     overview.value = summary;
     providers.value = providerResponse.providers;
     failures.value = logResponse.logs.filter((log) => log.status !== "success").slice(0, 6);
+    integration.value = integrationResponse;
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : t("概览加载失败"));
   } finally {
     loading.value = false;
+  }
+}
+async function copy(value: string) {
+  try {
+    await copyText(value);
+    ElMessage.success(t("已复制"));
+  } catch {
+    ElMessage.error(t("复制失败"));
   }
 }
 onMounted(load);
@@ -136,6 +210,61 @@ onMounted(load);
         </div>
       </article>
     </div>
+    <article class="panel integration-panel">
+      <div class="panel-head">
+        <div>
+          <h3>{{ t("Agent 接入") }}</h3>
+          <p class="form-hint">
+            {{
+              t(
+                "通过一个 MCP 地址连接 Codex、Claude Code 或其他兼容客户端，无需向 Agent 暴露上游搜索 Key。"
+              )
+            }}
+          </p>
+        </div>
+        <router-link to="/tokens">{{ t("创建或管理 Token") }}</router-link>
+      </div>
+      <div class="integration-endpoint">
+        <span>{{ t("Streamable HTTP MCP 地址") }}</span>
+        <code>{{ mcpUrl }}</code>
+        <el-button size="small" @click="copy(mcpUrl)">{{ t("复制地址") }}</el-button>
+      </div>
+      <el-alert
+        v-if="integration && !integration.mcp_enabled"
+        :title="t('当前已关闭 MCP 服务，请启用 MCP_ENABLED 后重启。')"
+        type="warning"
+        :closable="false"
+        show-icon
+        style="margin-top: 12px"
+      />
+      <ol class="integration-steps">
+        <li>{{ t("在 API Token 页面创建 Token，并至少选择 search:read。") }}</li>
+        <li>{{ t("将 Token 放入客户端环境变量 SEARCHHUB_TOKEN，不要写入仓库或聊天记录。") }}</li>
+        <li>{{ t("选择下方客户端模板完成连接，然后在客户端中调用 search_web 验证。") }}</li>
+      </ol>
+      <el-tabs v-model="integrationTab" class="integration-tabs">
+        <el-tab-pane :label="t('Codex')" name="codex" />
+        <el-tab-pane :label="t('Claude Code')" name="claude" />
+        <el-tab-pane :label="t('通用 JSON')" name="generic" />
+        <el-tab-pane :label="t('本地 stdio')" name="stdio" />
+        <el-tab-pane :label="t('REST API')" name="rest" />
+      </el-tabs>
+      <div class="integration-code-wrap">
+        <pre class="integration-code">{{ activeSnippet }}</pre>
+        <el-button class="integration-copy" size="small" @click="copy(activeSnippet)">{{
+          t("复制配置")
+        }}</el-button>
+      </div>
+      <div class="integration-scopes">
+        <span>{{ t("权限建议") }}</span>
+        <el-tag size="small" effect="plain">search:read</el-tag>
+        <el-tag size="small" effect="plain">fetch:read</el-tag>
+        <el-tag size="small" effect="plain">providers:read</el-tag>
+        <span class="form-hint">{{
+          t("按实际需要授予，网页抓取和渠道状态查询可以分别关闭。")
+        }}</span>
+      </div>
+    </article>
     <div class="split-grid">
       <article class="panel">
         <div class="panel-head">

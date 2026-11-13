@@ -11,10 +11,10 @@ SearchHub is a self-hosted search gateway and MCP server. It gives agents one se
 - A 26-provider catalog with adapters for all target channels. REST and hosted MCP protocol paths have deterministic request/response fixtures; channels remain `simulated` until an operator completes real credential or documented keyless verification.
 - SQLite schema with WAL, foreign keys, bounded lock waits, and forward-only startup migrations.
 - Process-local RPM, concurrency, leases, cooldown, circuit breaker, search cache, and rate limits for a single-instance deployment.
-- AES-256-GCM provider credential storage, Argon2id administrator passwords, hashed Agent tokens, CSRF checks, login lockout, and audit logging.
+- AES-256-GCM provider credential and recoverable Agent-token storage, Argon2id administrator passwords, hashed token authentication material, CSRF checks, login lockout, and audit logging.
 - Auto, Fallback, Parallel, and Single routing with capability matching, explicit-filter errors, URL normalization, deduplication, and RRF ranking.
 - Vue 3 operations console for providers, credentials, search comparison, monitoring, tokens, history, settings, and audit logs.
-- Cross-provider Key Pool listing with search, status filtering, sortable usage and quota columns, and key-only credential creation with safe defaults.
+- Cross-provider Key Pool listing with search, status filtering, sortable usage and quota columns, administrator-only key reveal/copy actions, and key-only credential creation with safe defaults.
 - SSRF-resistant public URL fetching and provider HTTP transport with DNS resolution, private-address checks, pinned connections, redirect validation, size limits, and timeouts.
 
 Adapters without mock tests are explicitly `planned`. Mock-tested adapters are `simulated`. An adapter is promoted to `live_verified` only after an operator runs it with a real provider credential or documented keyless mode and records the verification.
@@ -49,7 +49,7 @@ Read [operations](docs/operations.md) before exposing SearchHub to the internet.
 
 1. Sign in as administrator.
 2. Open **API Tokens** and choose scopes, provider allowlists, rate limits, expiry, and a name.
-3. Copy the token when it is shown; the database stores only its SHA-256 hash.
+3. The token is stored encrypted for administrator-only reveal and copy. Authentication continues to use its SHA-256 hash.
 4. Configure the Agent using the templates under `integrations/`.
 
 REST example:
@@ -62,6 +62,8 @@ curl -H "Authorization: Bearer $SEARCHHUB_TOKEN" \
 ```
 
 MCP endpoint: `http://localhost:8080/mcp` (use HTTPS outside localhost). Durable state lives in the bind-mounted SQLite file `data/searchhub.db`; the production Compose stack runs the SearchHub application as its only service.
+
+The overview page includes the live MCP endpoint and copy-ready Codex, Claude Code, generic Streamable HTTP, local stdio, and REST examples.
 
 ## Repository layout
 

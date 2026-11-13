@@ -12,6 +12,7 @@ const errorMessages: Record<string, string> = {
   invalid_credentials: "账号或密码错误",
   payload_too_large: "请求内容过大",
   not_found: "请求的资源不存在",
+  secret_unavailable: "该密钥的明文无法恢复",
   not_implemented: "该功能尚未实现",
   provider_unavailable: "指定渠道当前不可用",
   unsupported_filters: "没有渠道支持所选的过滤条件",

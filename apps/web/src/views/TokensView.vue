@@ -2,12 +2,14 @@
 import { onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { request } from "@/api";
+import { copyText } from "@/clipboard";
 import { dateLocale, t } from "@/i18n";
 
 interface Token {
   id: string;
   name: string;
   token_prefix: string;
+  secret_available: boolean;
   scopes: string[];
   allowed_providers: string[];
   rpm_limit: number | null;
@@ -34,6 +36,11 @@ const tokens = ref<Token[]>([]);
 const providers = ref<Provider[]>([]);
 const dialog = ref(false);
 const plaintext = ref("");
+const secretDialog = ref(false);
+const selectedToken = ref<Token | null>(null);
+const revealedSecret = ref("");
+const secretLoadingId = ref<string | null>(null);
+const tokenSecrets = new Map<string, string>();
 const form = reactive({
   name: "",
   scopes: ["search:read", "fetch:read", "providers:read"],
@@ -45,6 +52,7 @@ const form = reactive({
 });
 async function load() {
   try {
+    tokenSecrets.clear();
     [tokens.value, providers.value] = await Promise.all([
       request<{ tokens: Token[] }>("/api/admin/v1/tokens").then((response) => response.tokens),
       request<{ providers: Provider[] }>("/api/admin/v1/providers").then(
@@ -98,8 +106,63 @@ async function revoke(token: Token) {
   }
 }
 async function copy(value: string) {
-  await navigator.clipboard.writeText(value);
+  await copyText(value);
   ElMessage.success(t("已复制"));
+}
+async function tokenSecret(token: Token): Promise<string> {
+  const cached = tokenSecrets.get(token.id);
+  if (cached) return cached;
+  const secret = (await request<{ secret: string }>(`/api/admin/v1/tokens/${token.id}/secret`))
+    .secret;
+  tokenSecrets.set(token.id, secret);
+  return secret;
+}
+async function revealToken(token: Token) {
+  secretLoadingId.value = token.id;
+  try {
+    revealedSecret.value = await tokenSecret(token);
+    selectedToken.value = token;
+    secretDialog.value = true;
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : t("密钥查看失败"));
+  } finally {
+    secretLoadingId.value = null;
+  }
+}
+async function copyToken(token: Token) {
+  secretLoadingId.value = token.id;
+  try {
+    await copy(await tokenSecret(token));
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : t("复制失败"));
+  } finally {
+    secretLoadingId.value = null;
+  }
+}
+async function regenerateToken(token: Token) {
+  try {
+    await ElMessageBox.confirm(t("重新生成后，当前 Token 会立即失效。"), t("重新生成 Token"), {
+      type: "warning"
+    });
+  } catch {
+    return;
+  }
+  secretLoadingId.value = token.id;
+  try {
+    revealedSecret.value = (
+      await request<{ secret: string }>(`/api/admin/v1/tokens/${token.id}/regenerate`, {
+        method: "POST"
+      })
+    ).secret;
+    selectedToken.value = token;
+    secretDialog.value = true;
+    ElMessage.success(t("Token 密钥已重新生成"));
+    await load();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : t("重新生成失败"));
+  } finally {
+    secretLoadingId.value = null;
+  }
 }
 onMounted(load);
 </script>
@@ -153,8 +216,22 @@ onMounted(load);
             }}</el-tag></template
           ></el-table-column
         >
-        <el-table-column :label="t('操作')" width="90"
+        <el-table-column :label="t('操作')" width="230" fixed="right"
           ><template #default="{ row }"
+            ><template v-if="row.secret_available"
+              ><el-button link :loading="secretLoadingId === row.id" @click="revealToken(row)">{{
+                t("查看")
+              }}</el-button
+              ><el-button link :loading="secretLoadingId === row.id" @click="copyToken(row)">{{
+                t("复制")
+              }}</el-button></template
+            ><el-button
+              v-else
+              link
+              type="warning"
+              :loading="secretLoadingId === row.id"
+              @click="regenerateToken(row)"
+              >{{ t("重新生成") }}</el-button
             ><el-button v-if="row.enabled" link type="danger" @click="revoke(row)">{{
               t("撤销")
             }}</el-button></template
@@ -208,7 +285,13 @@ onMounted(load);
         </el-form>
       </template>
       <template v-else>
-        <p>{{ t("该 Token 仅显示一次。请保存到 Agent 的密钥存储中，不要提交到 Git。") }}</p>
+        <p>
+          {{
+            t(
+              "该 Token 已加密保存，可在列表中随时查看和复制。请保存到 Agent 的密钥存储中，不要提交到 Git。"
+            )
+          }}
+        </p>
         <div class="secret-once mono">{{ plaintext }}</div>
         <el-button style="margin-top: 12px" @click="copy(plaintext)">{{
           t("复制 Token")
@@ -220,6 +303,14 @@ onMounted(load);
           t("创建")
         }}</el-button></template
       >
+    </el-dialog>
+    <el-dialog v-model="secretDialog" :title="t('查看 Token')" width="min(680px, 94vw)">
+      <p>{{ selectedToken?.name }}</p>
+      <div class="secret-reveal mono">{{ revealedSecret }}</div>
+      <template #footer>
+        <el-button @click="secretDialog = false">{{ t("关闭") }}</el-button>
+        <el-button type="primary" @click="copy(revealedSecret)">{{ t("复制 Token") }}</el-button>
+      </template>
     </el-dialog>
   </section>
 </template>

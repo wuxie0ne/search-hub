@@ -31,7 +31,7 @@ flowchart LR
 
 ## Search request lifecycle
 
-1. An API/MCP Bearer token is hashed and validated against `api_tokens`.
+1. An API/MCP Bearer token is hashed and validated against `api_tokens`; its AES-256-GCM-encrypted copy is available only through audited administrator reveal/copy actions.
 2. Token scope, provider allowlist, RPM, daily, and monthly limits are enforced in process.
 3. The router filters installed adapters by enabled state, capability, explicit filters, requested/allowed providers, and circuit state.
 4. Cache lookup uses query, strategy, provider set, intent, language, region, freshness, domain filters, result limits, minimum results, and credential access mode.

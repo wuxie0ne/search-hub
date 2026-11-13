@@ -14,6 +14,8 @@ describe("web localization", () => {
     expect(currentLocale.value).toBe("en-US");
     expect(t("概览")).toBe("Overview");
     expect(t("添加 Key")).toBe("Add key");
+    expect(t("查看密钥")).toBe("View key");
+    expect(t("Streamable HTTP MCP 地址")).toBe("Streamable HTTP MCP endpoint");
   });
 
   it("interpolates localized dynamic messages", () => {

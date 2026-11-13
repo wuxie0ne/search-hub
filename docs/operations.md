@@ -46,11 +46,11 @@ The encryption key is not in the database backup. Back it up separately under yo
 
 1. Back up SQLite and confirm `ENCRYPTION_KEY_VERSION` currently matches the stored key.
 2. Stop SearchHub so no request can encrypt with the old version.
-3. Put both keys in `ENCRYPTION_KEYRING` (`{"1":"...","2":"..."}`), set `ENCRYPTION_KEY` and `ENCRYPTION_KEY_VERSION` to the new version, and run `mise run secrets:rotate`.
+3. Put both keys in `ENCRYPTION_KEYRING` (`{"1":"...","2":"..."}`), set `ENCRYPTION_KEY` and `ENCRYPTION_KEY_VERSION` to the new version, and run `mise run secrets:rotate` to re-encrypt provider keys and Agent tokens.
 4. Start SearchHub and exercise a low-cost credential test or staged environment before production traffic.
 5. Retire the old key only after a verified backup and successful reads.
 
-Agent tokens are hashed and cannot be recovered. Create a replacement token, update the Agent, verify MCP, then revoke the old token.
+Provider keys and current Agent tokens can be revealed or copied by an authenticated administrator. Tokens created before migration `0001_api_token_secret_storage.sql` have no recoverable plaintext and must be regenerated from the UI. Token authentication still uses the stored SHA-256 hash.
 
 ## Retention
 

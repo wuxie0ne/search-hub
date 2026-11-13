@@ -5,14 +5,14 @@
 - Administrator passwords use Argon2id and require at least 12 characters with letters and numbers. Five failed attempts lock the account for 15 minutes.
 - Admin sessions are opaque random tokens stored in SQLite by SHA-256 hash. Cookies are `HttpOnly`, `SameSite=Strict`, path-scoped, and `Secure` in production.
 - State-changing admin calls require a double-submit CSRF token.
-- Agent tokens use 32 random bytes, are stored only as SHA-256 hashes, and appear in plaintext once at creation.
+- Agent tokens use 32 random bytes. A SHA-256 hash is used for authentication, while a separately AES-256-GCM-encrypted copy supports administrator-only reveal and copy.
 - Agent scopes, expiry, per-minute limits, daily/monthly limits, and provider allowlists are enforced server-side.
 
 ## Provider credentials
 
 - AES-256-GCM uses a 12-byte random IV and associated data binding the ciphertext to the credential ID and provider instance ID.
 - Keyring versions support staged rotation. Secret decryption failures never include plaintext or key material.
-- Admin APIs return masks only. Logs redact authorization, cookies, password, token, credential, and API-key fields.
+- Provider and Agent secrets are revealed only through authenticated, non-cacheable administrator endpoints. Every reveal is audited. List APIs contain masks or availability flags only. Logs redact authorization, cookies, password, token, credential, and API-key fields.
 
 ## Network boundaries
 

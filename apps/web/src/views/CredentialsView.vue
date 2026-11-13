@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useRoute, useRouter } from "vue-router";
 import { request } from "@/api";
+import { copyText } from "@/clipboard";
 import { dateLocale, t } from "@/i18n";
 
 interface Provider {
@@ -51,6 +52,10 @@ const loading = ref(false);
 const dialog = ref(false);
 const editingId = ref<string | null>(null);
 const testingId = ref<string | null>(null);
+const secretLoadingId = ref<string | null>(null);
+const secretDialog = ref(false);
+const revealedCredential = ref<Credential | null>(null);
+const revealedSecret = ref("");
 const advancedPanels = ref<string[]>([]);
 const route = useRoute();
 const router = useRouter();
@@ -274,6 +279,41 @@ async function test(credential: Credential) {
     testingId.value = null;
   }
 }
+async function credentialSecret(credential: Credential): Promise<string> {
+  return (await request<{ secret: string }>(`/api/admin/v1/credentials/${credential.id}/secret`))
+    .secret;
+}
+async function revealSecret(credential: Credential) {
+  secretLoadingId.value = credential.id;
+  try {
+    revealedSecret.value = await credentialSecret(credential);
+    revealedCredential.value = credential;
+    secretDialog.value = true;
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : t("密钥查看失败"));
+  } finally {
+    secretLoadingId.value = null;
+  }
+}
+async function copySecret(credential: Credential) {
+  secretLoadingId.value = credential.id;
+  try {
+    await copyText(await credentialSecret(credential));
+    ElMessage.success(t("密钥已复制"));
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : t("复制失败"));
+  } finally {
+    secretLoadingId.value = null;
+  }
+}
+async function copyRevealedSecret() {
+  try {
+    await copyText(revealedSecret.value);
+    ElMessage.success(t("密钥已复制"));
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : t("复制失败"));
+  }
+}
 function statusType(status: string) {
   return status === "active" ? "success" : status === "cooldown" ? "warning" : "danger";
 }
@@ -339,10 +379,14 @@ onMounted(loadProviders);
             ><br /><span class="mono">{{ row.credential_type }}</span></template
           >
         </el-table-column>
-        <el-table-column prop="masked_secret" :label="t('密钥')" width="125">
-          <template #default="{ row }"
-            ><span class="mono">{{ row.masked_secret }}</span></template
-          >
+        <el-table-column :label="t('密钥')" width="180">
+          <template #default="{ row }">
+            <span class="mono">{{ row.masked_secret }}</span><br />
+            <el-button link type="primary" @click="revealSecret(row)">{{ t("查看") }}</el-button>
+            <el-button link :loading="secretLoadingId === row.id" @click="copySecret(row)">{{
+              t("复制")
+            }}</el-button>
+          </template>
         </el-table-column>
         <el-table-column prop="status" :label="t('状态')" width="105" sortable>
           <template #default="{ row }"
@@ -479,6 +523,14 @@ onMounted(loadProviders);
         ><el-button @click="dialog = false">{{ t("取消") }}</el-button
         ><el-button type="primary" @click="save">{{ t("保存 Key") }}</el-button></template
       >
+    </el-dialog>
+    <el-dialog v-model="secretDialog" :title="t('查看密钥')" width="min(680px, 94vw)">
+      <p>{{ revealedCredential?.provider_name }} · {{ revealedCredential?.alias }}</p>
+      <div class="secret-reveal mono">{{ revealedSecret }}</div>
+      <template #footer>
+        <el-button @click="secretDialog = false">{{ t("关闭") }}</el-button>
+        <el-button type="primary" @click="copyRevealedSecret">{{ t("复制密钥") }}</el-button>
+      </template>
     </el-dialog>
   </section>
 </template>

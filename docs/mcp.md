@@ -2,6 +2,8 @@
 
 SearchHub exposes Streamable HTTP at `/mcp` and stdio through `pnpm --filter @searchhub/server start:stdio`.
 
+The administrator overview page shows the configured public MCP endpoint and copy-ready Codex, Claude Code, generic JSON, stdio, and REST examples. The endpoint uses `PUBLIC_ORIGIN` and `MCP_PATH`, so remote deployments should set `PUBLIC_ORIGIN` to the address clients use.
+
 ## Authentication and transport
 
 Remote MCP uses `Authorization: Bearer <SearchHub token>`. Tokens need `search:read`; `fetch:read` enables page retrieval and `providers:read` enables capabilities/status. A provider allowlist restricts both explicit provider choices and Auto routing. MCP sessions are bound to the authenticating token.

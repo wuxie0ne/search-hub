@@ -41,8 +41,12 @@ export function createSecretBox(config: AppConfig): AesGcmSecretBox {
   return AesGcmSecretBox.fromBase64(ring, config.ENCRYPTION_KEY_VERSION);
 }
 
-function credentialAad(providerInstanceId: string, credentialId: string): string {
+export function credentialSecretAad(providerInstanceId: string, credentialId: string): string {
   return `credential:${providerInstanceId}:${credentialId}`;
+}
+
+export function apiTokenSecretAad(tokenId: string): string {
+  return `api-token:${tokenId}`;
 }
 
 export class DatabaseCredentialRepository implements CredentialRepository {
@@ -84,7 +88,7 @@ export class DatabaseCredentialRepository implements CredentialRepository {
     return this.#secretBox.decrypt(
       row.encryptedSecret,
       row.encryptionVersion,
-      credentialAad(row.providerInstanceId, row.id)
+      credentialSecretAad(row.providerInstanceId, row.id)
     );
   }
 
