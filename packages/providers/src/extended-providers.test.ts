@@ -134,7 +134,7 @@ describe("remaining provider adapters", () => {
     expect(
       registry.listMetadata().every((provider) => provider.implementationStatus !== "planned")
     ).toBe(true);
-    for (const providerId of ["anysearch", "exa", "keenable", "parallel"]) {
+    for (const providerId of ["anysearch", "exa", "keenable", "parallel", "tavily"]) {
       expect(registry.getMetadata(providerId)?.implementationStatus).toBe("live_verified");
     }
   });

@@ -20,7 +20,7 @@ This plan turns the product specification into independently testable deliveries
 | 3     | Auto/Fallback/Parallel/Single router, circuit breaker, cache, RRF               | Failure, empty, filter, timeout, and dedup tests pass                               | Complete                                                           |
 | 4     | Admin API and Vue operations console                                            | Provider, credential, token, search, monitoring, and audit workflows use API calls  | Complete                                                           |
 | 5     | MCP tools, prompts, resources, and Agent instructions                           | Official SDK tests pass for HTTP and stdio                                          | Complete at SDK level; external clients need operator verification |
-| 6     | All 26 target providers                                                         | Every catalog entry has an adapter and fixture test                                 | 4 keyless providers live verified; 22 simulated                    |
+| 6     | All 26 target providers                                                         | Every catalog entry has an adapter and fixture test                                 | 5 providers live verified; 21 simulated                            |
 | 7     | Production operations                                                           | Backups, retention, metrics, security audit, multi-architecture image, and runbooks | In progress                                                        |
 
 ## Architecture sequence

@@ -26,7 +26,7 @@ const metadata: ProviderMetadata = {
   },
   maxResults: 20,
   protocol: "rest",
-  implementationStatus: "simulated",
+  implementationStatus: "live_verified",
   website: "https://tavily.com",
   signupUrl: "https://app.tavily.com"
 };

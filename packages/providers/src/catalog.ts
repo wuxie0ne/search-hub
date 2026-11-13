@@ -247,7 +247,7 @@ const seeds: CatalogSeed[] = [
     credentialMode: "optional",
     capabilities: ["web_search", "news_search", "extract", "research"],
     protocol: "rest",
-    status: "simulated",
+    status: "live_verified",
     website: "https://tavily.com",
     maxResults: 20,
     supportedFilters: { ...allFilters, language: false, pagination: false }
