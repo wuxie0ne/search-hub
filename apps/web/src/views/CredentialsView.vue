@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useRoute, useRouter } from "vue-router";
 import { request } from "@/api";
-import { t } from "@/i18n";
+import { dateLocale, t } from "@/i18n";
 
 interface Provider {
   instanceId: string;
@@ -15,6 +15,9 @@ interface Provider {
 interface Credential {
   id: string;
   provider_instance_id: string;
+  provider_name?: string;
+  provider_code?: string;
+  provider_enabled?: boolean;
   alias: string;
   credential_type: string;
   masked_secret: string;
@@ -25,10 +28,12 @@ interface Credential {
   daily_quota: number | null;
   monthly_quota: number | null;
   quota_unit: string;
+  quota_timezone: string;
   total_requests: number;
   total_success: number;
   total_failures: number;
   last_used_at?: string;
+  last_success_at?: string;
   last_error?: string;
   cooldown_until?: string;
   quota_reset_at?: string;
@@ -37,15 +42,18 @@ interface Credential {
   monthly_used: number;
   inflight: number;
 }
-const route = useRoute();
-const router = useRouter();
 const providers = ref<Provider[]>([]);
 const credentials = ref<Credential[]>([]);
-const selectedProvider = ref("");
+const selectedProvider = ref("all");
+const filter = ref("");
+const statusFilter = ref("all");
 const loading = ref(false);
 const dialog = ref(false);
 const editingId = ref<string | null>(null);
 const testingId = ref<string | null>(null);
+const advancedPanels = ref<string[]>([]);
+const route = useRoute();
+const router = useRouter();
 
 const statusLabels: Record<string, string> = {
   active: "可用",
@@ -69,16 +77,37 @@ function quotaUnitLabel(unit: string) {
 }
 
 const form = reactive({
+  provider_instance_id: "",
   alias: "",
   credential_type: "api_key",
   secret: "",
   weight: 1,
-  rpm_limit: 60,
+  rpm_limit: null as number | null,
   max_concurrency: 1,
-  daily_quota: 1000,
-  monthly_quota: 10000,
+  daily_quota: null as number | null,
+  monthly_quota: null as number | null,
   quota_unit: "requests",
   quota_timezone: "UTC"
+});
+
+const filteredCredentials = computed(() => {
+  const needle = filter.value.trim().toLowerCase();
+  return credentials.value.filter((credential) => {
+    const statusMatches = statusFilter.value === "all" || credential.status === statusFilter.value;
+    if (!statusMatches) return false;
+    if (!needle) return true;
+    const searchable = [
+      credential.provider_name,
+      credential.provider_code,
+      credential.alias,
+      credential.credential_type,
+      statusLabel(credential.status)
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return searchable.includes(needle);
+  });
 });
 
 async function loadProviders() {
@@ -90,23 +119,30 @@ async function loadProviders() {
     providers.value.some((provider) => provider.instanceId === requestedProvider)
   )
     selectedProvider.value = requestedProvider;
-  else if (!selectedProvider.value && providers.value[0])
-    selectedProvider.value = providers.value[0].instanceId;
   await loadCredentials();
-  if (route.query.addKey === "1" && selectedProvider.value) {
+  if (route.query.addKey === "1" && selectedProvider.value !== "all") {
     openCreate();
     await router.replace({ name: "credentials", query: { provider: selectedProvider.value } });
   }
 }
 async function loadCredentials() {
-  if (!selectedProvider.value) return;
   loading.value = true;
   try {
-    credentials.value = (
-      await request<{ credentials: Credential[] }>(
-        `/api/admin/v1/providers/${selectedProvider.value}/credentials`
-      )
-    ).credentials;
+    const endpoint =
+      selectedProvider.value === "all"
+        ? "/api/admin/v1/credentials"
+        : `/api/admin/v1/providers/${selectedProvider.value}/credentials`;
+    const rows = (await request<{ credentials: Credential[] }>(endpoint)).credentials;
+    const selected = providers.value.find(
+      (provider) => provider.instanceId === selectedProvider.value
+    );
+    credentials.value = selected
+      ? rows.map((credential) => ({
+          ...credential,
+          provider_name: selected.name,
+          provider_code: selected.code
+        }))
+      : rows;
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : t("Key 加载失败"));
   } finally {
@@ -115,15 +151,17 @@ async function loadCredentials() {
 }
 function openCreate() {
   editingId.value = null;
+  advancedPanels.value = [];
   Object.assign(form, {
+    provider_instance_id: selectedProvider.value === "all" ? "" : selectedProvider.value,
     alias: "",
     credential_type: "api_key",
     secret: "",
     weight: 1,
-    rpm_limit: 60,
+    rpm_limit: null,
     max_concurrency: 1,
-    daily_quota: 1000,
-    monthly_quota: 10000,
+    daily_quota: null,
+    monthly_quota: null,
     quota_unit: "requests",
     quota_timezone: "UTC"
   });
@@ -131,7 +169,9 @@ function openCreate() {
 }
 function openEdit(credential: Credential) {
   editingId.value = credential.id;
+  advancedPanels.value = ["advanced"];
   Object.assign(form, {
+    provider_instance_id: credential.provider_instance_id,
     alias: credential.alias,
     credential_type: credential.credential_type,
     secret: "",
@@ -141,22 +181,40 @@ function openEdit(credential: Credential) {
     daily_quota: credential.daily_quota,
     monthly_quota: credential.monthly_quota,
     quota_unit: credential.quota_unit,
-    quota_timezone: "UTC"
+    quota_timezone: credential.quota_timezone
   });
   dialog.value = true;
 }
+function optionalValues() {
+  return {
+    alias: form.alias.trim() || undefined,
+    credential_type: form.credential_type.trim() || "api_key",
+    weight: form.weight || 1,
+    rpm_limit: form.rpm_limit || null,
+    max_concurrency: form.max_concurrency || 1,
+    daily_quota: form.daily_quota,
+    monthly_quota: form.monthly_quota,
+    quota_unit: form.quota_unit.trim() || "requests",
+    quota_timezone: form.quota_timezone.trim() || "UTC"
+  };
+}
 async function save() {
   try {
+    const providerId = form.provider_instance_id || selectedProvider.value;
+    if (!providerId || providerId === "all") throw new Error(t("请选择渠道"));
+    if (!editingId.value && !form.secret) throw new Error(t("请输入 API Key"));
     if (editingId.value) {
       await request(`/api/admin/v1/credentials/${editingId.value}`, {
         method: "PATCH",
-        body: JSON.stringify({ ...form, ...(form.secret ? {} : { secret: undefined }) })
+        body: JSON.stringify({
+          ...optionalValues(),
+          ...(form.secret ? { secret: form.secret } : {})
+        })
       });
     } else {
-      if (!form.secret) throw new Error(t("请输入 API Key"));
-      await request(`/api/admin/v1/providers/${selectedProvider.value}/credentials`, {
+      await request(`/api/admin/v1/providers/${providerId}/credentials`, {
         method: "POST",
-        body: JSON.stringify(form)
+        body: JSON.stringify({ ...optionalValues(), secret: form.secret })
       });
     }
     dialog.value = false;
@@ -227,65 +285,94 @@ onMounted(loadProviders);
     <div class="toolbar">
       <div>
         <p class="eyebrow">{{ t("Key 池") }}</p>
-        <h2>{{ t("渠道 API Key") }}</h2>
+        <h2>{{ selectedProvider === "all" ? t("全部 API Key") : t("渠道 API Key") }}</h2>
       </div>
       <div style="display: flex; gap: 10px; flex-wrap: wrap">
         <el-select
           v-model="selectedProvider"
           filterable
-          style="width: 240px"
+          style="width: 180px"
           @change="loadCredentials"
-          ><el-option
+        >
+          <el-option :label="t('全部渠道')" value="all" />
+          <el-option
             v-for="provider in providers"
             :key="provider.instanceId"
             :label="provider.name"
             :value="provider.instanceId"
-        /></el-select>
+          />
+        </el-select>
+        <el-input
+          v-model="filter"
+          :placeholder="t('搜索 Key、渠道或类型')"
+          clearable
+          style="width: 220px"
+        />
+        <el-select v-model="statusFilter" style="width: 130px">
+          <el-option :label="t('全部状态')" value="all" />
+          <el-option
+            v-for="status in Object.keys(statusLabels)"
+            :key="status"
+            :label="statusLabel(status)"
+            :value="status"
+          />
+        </el-select>
         <el-button type="primary" @click="openCreate">{{ t("添加 Key") }}</el-button>
       </div>
     </div>
     <article class="panel">
-      <el-table :data="credentials" row-key="id" size="small">
-        <el-table-column prop="alias" :label="t('别名')" min-width="140"
-          ><template #default="{ row }"
+      <el-table
+        :data="filteredCredentials"
+        row-key="id"
+        size="small"
+        :default-sort="{ prop: 'provider_name', order: 'ascending' }"
+      >
+        <el-table-column prop="provider_name" :label="t('渠道')" min-width="130" sortable>
+          <template #default="{ row }"
+            ><strong>{{ row.provider_name ?? "—" }}</strong
+            ><br /><span class="mono">{{ row.provider_code ?? "—" }}</span></template
+          >
+        </el-table-column>
+        <el-table-column prop="alias" :label="t('别名')" min-width="140" sortable>
+          <template #default="{ row }"
             ><strong>{{ row.alias }}</strong
             ><br /><span class="mono">{{ row.credential_type }}</span></template
-          ></el-table-column
-        >
-        <el-table-column prop="masked_secret" :label="t('密钥')" width="130"
-          ><template #default="{ row }"
+          >
+        </el-table-column>
+        <el-table-column prop="masked_secret" :label="t('密钥')" width="125">
+          <template #default="{ row }"
             ><span class="mono">{{ row.masked_secret }}</span></template
-          ></el-table-column
-        >
-        <el-table-column :label="t('状态')" width="105"
-          ><template #default="{ row }"
+          >
+        </el-table-column>
+        <el-table-column prop="status" :label="t('状态')" width="105" sortable>
+          <template #default="{ row }"
             ><el-tag :type="statusType(row.status)" size="small">{{
               statusLabel(row.status)
             }}</el-tag></template
-          ></el-table-column
-        >
-        <el-table-column :label="t('RPM / 并发')" width="125"
-          ><template #default="{ row }"
+          >
+        </el-table-column>
+        <el-table-column prop="rpm_limit" :label="t('RPM / 并发')" width="125" sortable>
+          <template #default="{ row }"
             >{{ row.rpm_limit ?? "∞" }} / {{ row.max_concurrency }}</template
-          ></el-table-column
-        >
-        <el-table-column :label="t('实时用量')" width="120"
-          ><template #default="{ row }"
+          >
+        </el-table-column>
+        <el-table-column prop="inflight" :label="t('实时用量')" width="120" sortable>
+          <template #default="{ row }"
             >{{ row.rpm_used }} RPM<br />{{
               t("{count} 个进行中", { count: row.inflight })
             }}</template
-          ></el-table-column
-        >
-        <el-table-column :label="t('累计用量')" width="140"
-          ><template #default="{ row }"
+          >
+        </el-table-column>
+        <el-table-column prop="total_requests" :label="t('累计用量')" width="140" sortable>
+          <template #default="{ row }"
             >{{ t("{count} 次请求", { count: row.total_requests }) }}<br /><span
               style="color: var(--muted)"
               >{{ t("{count} 次失败", { count: row.total_failures }) }}</span
             ></template
-          ></el-table-column
-        >
-        <el-table-column :label="t('额度')" min-width="175"
-          ><template #default="{ row }"
+          >
+        </el-table-column>
+        <el-table-column prop="daily_used" :label="t('额度')" min-width="175" sortable>
+          <template #default="{ row }"
             >{{
               t("{used} / {quota} / 日", {
                 used: row.daily_used,
@@ -297,15 +384,20 @@ onMounted(loadProviders);
                 quota: row.monthly_quota ?? t("未知")
               })
             }}<br /><span class="mono">{{ quotaUnitLabel(row.quota_unit) }}</span></template
-          ></el-table-column
-        >
-        <el-table-column :label="t('最近错误')" min-width="180" show-overflow-tooltip
-          ><template #default="{ row }"
+          >
+        </el-table-column>
+        <el-table-column prop="last_used_at" :label="t('最后使用')" width="175" sortable>
+          <template #default="{ row }">{{
+            row.last_used_at ? new Date(row.last_used_at).toLocaleString(dateLocale) : "—"
+          }}</template>
+        </el-table-column>
+        <el-table-column prop="last_error" :label="t('最近错误')" min-width="180" sortable>
+          <template #default="{ row }"
             ><span class="danger">{{ row.last_error ?? "—" }}</span></template
-          ></el-table-column
-        >
-        <el-table-column :label="t('操作')" width="230" fixed="right"
-          ><template #default="{ row }"
+          >
+        </el-table-column>
+        <el-table-column :label="t('操作')" width="230" fixed="right">
+          <template #default="{ row }"
             ><el-button link type="primary" @click="openEdit(row)">{{ t("编辑") }}</el-button
             ><el-button link :loading="testingId === row.id" @click="test(row)">{{
               t("测试")
@@ -314,8 +406,8 @@ onMounted(loadProviders);
             ><el-button link type="danger" @click="remove(row)">{{
               t("删除")
             }}</el-button></template
-          ></el-table-column
-        >
+          >
+        </el-table-column>
       </el-table>
     </article>
     <el-dialog
@@ -325,37 +417,63 @@ onMounted(loadProviders);
     >
       <el-form label-position="top">
         <div class="form-grid">
-          <el-form-item :label="t('别名')"><el-input v-model="form.alias" /></el-form-item>
-          <el-form-item :label="t('凭据类型')"
-            ><el-input v-model="form.credential_type"
-          /></el-form-item>
-          <el-form-item label="API Key" class="wide"
-            ><el-input
+          <el-form-item :label="t('渠道')" required>
+            <el-select
+              v-model="form.provider_instance_id"
+              filterable
+              :disabled="Boolean(editingId)"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="provider in providers"
+                :key="provider.instanceId"
+                :label="provider.name"
+                :value="provider.instanceId"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="t('别名（可选）')">
+            <el-input v-model="form.alias" :placeholder="t('留空自动生成')" />
+          </el-form-item>
+          <el-form-item :label="t('API Key')" class="wide" required>
+            <el-input
               v-model="form.secret"
               type="password"
               show-password
-              :placeholder="editingId ? t('留空则保留现有 Key') : t('渠道 API Key')"
-          /></el-form-item>
-          <el-form-item :label="t('权重')"
-            ><el-input-number v-model="form.weight" :min="1" :max="1000"
-          /></el-form-item>
-          <el-form-item :label="t('RPM 上限')"
-            ><el-input-number v-model="form.rpm_limit" :min="1"
-          /></el-form-item>
-          <el-form-item :label="t('最大并发数')"
-            ><el-input-number v-model="form.max_concurrency" :min="1"
-          /></el-form-item>
-          <el-form-item :label="t('每日额度')"
-            ><el-input-number v-model="form.daily_quota" :min="0"
-          /></el-form-item>
-          <el-form-item :label="t('每月额度')"
-            ><el-input-number v-model="form.monthly_quota" :min="0"
-          /></el-form-item>
-          <el-form-item :label="t('额度单位')"><el-input v-model="form.quota_unit" /></el-form-item>
-          <el-form-item :label="t('额度时区')"
-            ><el-input v-model="form.quota_timezone"
-          /></el-form-item>
+              :placeholder="editingId ? t('留空则保留现有 Key') : t('填写 API Key')"
+            />
+          </el-form-item>
         </div>
+        <el-collapse v-model="advancedPanels">
+          <el-collapse-item :title="t('高级设置（可选）')" name="advanced">
+            <div class="form-grid">
+              <el-form-item :label="t('凭据类型（可选）')"
+                ><el-input v-model="form.credential_type"
+              /></el-form-item>
+              <el-form-item :label="t('权重')"
+                ><el-input-number v-model="form.weight" :min="1" :max="1000"
+              /></el-form-item>
+              <el-form-item :label="t('RPM 上限')"
+                ><el-input-number v-model="form.rpm_limit" :min="1"
+              /></el-form-item>
+              <el-form-item :label="t('最大并发数')"
+                ><el-input-number v-model="form.max_concurrency" :min="1"
+              /></el-form-item>
+              <el-form-item :label="t('每日额度')"
+                ><el-input-number v-model="form.daily_quota" :min="0"
+              /></el-form-item>
+              <el-form-item :label="t('每月额度')"
+                ><el-input-number v-model="form.monthly_quota" :min="0"
+              /></el-form-item>
+              <el-form-item :label="t('额度单位')"
+                ><el-input v-model="form.quota_unit"
+              /></el-form-item>
+              <el-form-item :label="t('额度时区')"
+                ><el-input v-model="form.quota_timezone"
+              /></el-form-item>
+            </div>
+          </el-collapse-item>
+        </el-collapse>
       </el-form>
       <template #footer
         ><el-button @click="dialog = false">{{ t("取消") }}</el-button

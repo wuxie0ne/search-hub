@@ -14,6 +14,7 @@ SearchHub is a self-hosted search gateway and MCP server. It gives agents one se
 - AES-256-GCM provider credential storage, Argon2id administrator passwords, hashed Agent tokens, CSRF checks, login lockout, and audit logging.
 - Auto, Fallback, Parallel, and Single routing with capability matching, explicit-filter errors, URL normalization, deduplication, and RRF ranking.
 - Vue 3 operations console for providers, credentials, search comparison, monitoring, tokens, history, settings, and audit logs.
+- Cross-provider Key Pool listing with search, status filtering, sortable usage and quota columns, and key-only credential creation with safe defaults.
 - SSRF-resistant public URL fetching and provider HTTP transport with DNS resolution, private-address checks, pinned connections, redirect validation, size limits, and timeouts.
 
 Adapters without mock tests are explicitly `planned`. Mock-tested adapters are `simulated`. An adapter is promoted to `live_verified` only after an operator runs it with a real provider credential or documented keyless mode and records the verification.

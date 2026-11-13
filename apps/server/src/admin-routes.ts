@@ -39,7 +39,7 @@ const ProviderPatchSchema = z
 
 const CredentialCreateSchema = z
   .object({
-    alias: z.string().trim().min(1).max(128),
+    alias: z.string().trim().max(128).optional(),
     credential_type: z.string().trim().min(1).max(64).default("api_key"),
     secret: z.string().min(1).max(20_000),
     weight: z.number().int().min(1).max(1_000).default(1),
@@ -361,6 +361,59 @@ export function createAdminRoutes(
     return context.json({ health });
   });
 
+  app.get("/credentials", async (context) => {
+    const rows = await services.database
+      .select({
+        credential: providerCredentials,
+        provider: providerInstances,
+        definition: providerDefinitions
+      })
+      .from(providerCredentials)
+      .innerJoin(
+        providerInstances,
+        eq(providerCredentials.providerInstanceId, providerInstances.id)
+      )
+      .innerJoin(providerDefinitions, eq(providerInstances.providerCode, providerDefinitions.code))
+      .orderBy(asc(providerDefinitions.name), asc(providerCredentials.alias));
+    const now = new Date();
+    const credentials = await Promise.all(
+      rows.map(async ({ credential: row, provider, definition }) => {
+        const usage = services.keyPoolCoordinator.usageFor(row.id, now);
+        return {
+          id: row.id,
+          provider_instance_id: row.providerInstanceId,
+          provider_name: definition.name,
+          provider_code: definition.code,
+          provider_enabled: provider.enabled,
+          alias: row.alias,
+          credential_type: row.credentialType,
+          masked_secret: "••••••••",
+          status: row.status,
+          weight: row.weight,
+          rpm_limit: row.rpmLimit,
+          max_concurrency: row.maxConcurrency,
+          daily_quota: row.dailyQuota,
+          monthly_quota: row.monthlyQuota,
+          quota_unit: row.quotaUnit,
+          quota_timezone: row.quotaTimezone,
+          total_requests: row.totalRequests,
+          total_success: row.totalSuccess,
+          total_failures: row.totalFailures,
+          last_used_at: row.lastUsedAt,
+          last_success_at: row.lastSuccessAt,
+          last_error: row.lastError,
+          cooldown_until: row.cooldownUntil,
+          quota_reset_at: row.quotaResetAt,
+          rpm_used: usage.rpmUsed,
+          daily_used: usage.dailyUsed,
+          monthly_used: usage.monthlyUsed,
+          inflight: usage.inflight
+        };
+      })
+    );
+    return context.json({ credentials });
+  });
+
   app.get("/providers/:id/credentials", async (context) => {
     const rows = await services.database
       .select()
@@ -384,6 +437,7 @@ export function createAdminRoutes(
           daily_quota: row.dailyQuota,
           monthly_quota: row.monthlyQuota,
           quota_unit: row.quotaUnit,
+          quota_timezone: row.quotaTimezone,
           total_requests: row.totalRequests,
           total_success: row.totalSuccess,
           total_failures: row.totalFailures,
@@ -411,6 +465,7 @@ export function createAdminRoutes(
       if (!instance)
         return context.json({ error: { code: "not_found", message: "Provider not found" } }, 404);
       const id = randomUUID();
+      const alias = body.alias?.trim() || `Key ${id.slice(0, 8)}`;
       const box = createSecretBox(services.config);
       const encryptedSecret = box.encrypt(body.secret, `credential:${instance.id}:${id}`);
       const [row] = await services.database
@@ -418,7 +473,7 @@ export function createAdminRoutes(
         .values({
           id,
           providerInstanceId: instance.id,
-          alias: body.alias,
+          alias,
           credentialType: body.credential_type,
           encryptedSecret: encryptedSecret.ciphertext,
           encryptionVersion: encryptedSecret.version,
@@ -437,7 +492,7 @@ export function createAdminRoutes(
         });
       await enqueueAudit(services, context, "credential.create", "credential", id, {
         provider_instance_id: instance.id,
-        alias: body.alias
+        alias
       });
       return context.json({ credential: { ...row, masked_secret: "••••••••" } }, 201);
     } catch (error) {

@@ -143,6 +143,92 @@ describe("HTTP application integration", () => {
     expect(originBlocked.status).toBe(403);
   });
 
+  it("lists credentials across providers and accepts key-only creation", async () => {
+    const login = await app.request("/api/admin/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password })
+    });
+    expect(login.status).toBe(200);
+    const cookiePairs = login.headers.get("set-cookie") ?? "";
+    const session = /sh_session=([^;,]+)/.exec(cookiePairs)?.[1];
+    const csrf = /sh_csrf=([^;,]+)/.exec(cookiePairs)?.[1];
+    expect(session).toBeTruthy();
+    expect(csrf).toBeTruthy();
+    const headers = {
+      Cookie: `sh_session=${session}`,
+      "X-CSRF-Token": csrf!,
+      "Content-Type": "application/json"
+    };
+
+    const providerResponse = await app.request("/api/admin/v1/providers", {
+      headers: { Cookie: `sh_session=${session}` }
+    });
+    expect(providerResponse.status).toBe(200);
+    const targets = (
+      (await providerResponse.json()) as {
+        providers: { instanceId: string; name: string; code: string }[];
+      }
+    ).providers.slice(0, 2);
+    expect(targets).toHaveLength(2);
+
+    const createdCredentials: { id: string; alias: string; provider: (typeof targets)[number] }[] =
+      [];
+    try {
+      for (const provider of targets) {
+        const created = await app.request(
+          `/api/admin/v1/providers/${provider.instanceId}/credentials`,
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ secret: `integration-test-secret-${provider.code}` })
+          }
+        );
+        expect(created.status).toBe(201);
+        const credential = ((await created.json()) as { credential: { id: string; alias: string } })
+          .credential;
+        expect(credential.alias).toMatch(/^Key [0-9a-f]{8}$/);
+        createdCredentials.push({ ...credential, provider });
+      }
+
+      const listed = await app.request("/api/admin/v1/credentials", {
+        headers: { Cookie: `sh_session=${session}` }
+      });
+      expect(listed.status).toBe(200);
+      const credentials = (
+        (await listed.json()) as {
+          credentials: {
+            id: string;
+            provider_instance_id: string;
+            provider_name: string;
+            provider_code: string;
+            masked_secret: string;
+          }[];
+        }
+      ).credentials;
+      for (const created of createdCredentials) {
+        expect(credentials).toContainEqual(
+          expect.objectContaining({
+            id: created.id,
+            provider_instance_id: created.provider.instanceId,
+            provider_name: created.provider.name,
+            provider_code: created.provider.code,
+            masked_secret: "••••••••"
+          })
+        );
+      }
+    } finally {
+      await Promise.all(
+        createdCredentials.map((credential) =>
+          app.request(`/api/admin/v1/credentials/${credential.id}`, {
+            method: "DELETE",
+            headers
+          })
+        )
+      );
+    }
+  });
+
   it("rejects SSRF fetch targets even for an authenticated user flow", async () => {
     const denied = await app.request("/api/v1/fetch", {
       method: "POST",
