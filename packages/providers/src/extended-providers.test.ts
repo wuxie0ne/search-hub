@@ -64,6 +64,39 @@ describe("remaining provider adapters", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("declares and forwards AnySearch language and region filters", async () => {
+    const fixtures = JSON.parse(
+      await readFile(resolve("tests/fixtures/provider/extended-responses.json"), "utf8")
+    ) as Record<string, unknown>;
+    let requestBody: Record<string, unknown> | undefined;
+    const registry = createProviderRegistry({
+      fetcher: (async (_input, init) => {
+        requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(JSON.stringify(fixtures.anysearch), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        });
+      }) as typeof fetch
+    });
+    const adapter = registry.requireAdapter("anysearch");
+    expect(adapter.metadata.supportedFilters).toMatchObject({ language: true, region: true });
+
+    const response = await adapter.search(
+      ProviderSearchInputSchema.parse({
+        query: "filtered search",
+        language: "en",
+        region: "us",
+        maxResults: 1,
+        includeDomains: [],
+        excludeDomains: []
+      }),
+      context(false)
+    );
+
+    expect(requestBody).toMatchObject({ language: "en", zone: "intl" });
+    expect(response.results).toHaveLength(1);
+  });
+
   it("maps Exa's hosted MCP Markdown response when no credential is configured", async () => {
     const adapter = new ExaAdapter(undefined, async () => ({
       text: `Title: Qwen3 Technical Report\nURL: https://arxiv.org/html/2505.09388\nPublished: 2025-05-14T00:00:00.000Z\nAuthor: Qwen Team\nHighlights:\n\nOfficial technical report.\n\nTitle: GitHub\nURL: https://github.com/QwenLM/qwen3\nPublished: N/A\nAuthor: N/A\nHighlights:\n\nSource repository.`

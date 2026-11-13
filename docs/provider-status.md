@@ -13,6 +13,8 @@ On 2026-11-13 UTC, four credential-free paths and two providers with operator-su
 | Parallel  | Keyless MCP  | `SearchHub provider live verification` |            1 |          1 | 1585 ms | `live_verified` |
 | Exa       | Keyless MCP  | `SearchHub provider live verification` |            1 |          1 |  702 ms | `live_verified` |
 
+AnySearch was also live verified with `language=en` and `region=us` after its catalog capabilities were aligned with the adapter request mapping.
+
 These are point-in-time checks. Rate limits, anonymous allowances, endpoint changes, and upstream outages can change runtime availability after verification. Current health remains a separate signal based on recent requests.
 
 ## Credentialed verification

@@ -43,7 +43,7 @@ const seeds: CatalogSeed[] = [
     protocol: "rest",
     status: "live_verified",
     website: "https://anysearch.com",
-    supportedFilters: noFilters
+    supportedFilters: { ...noFilters, language: true, region: true }
   },
   {
     id: "bocha",
