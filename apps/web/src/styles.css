@@ -387,11 +387,59 @@ nav {
   .topbar h1 {
     font-size: 23px;
   }
+  .topbar-actions > .el-tag {
+    display: none;
+  }
+  .login-locale {
+    top: 14px;
+    right: 14px;
+  }
   .metric-grid,
   .form-grid {
     grid-template-columns: 1fr;
   }
   .bar-row {
     grid-template-columns: 90px 1fr 45px;
+  }
+}
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.locale-switcher {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid #cbd6dd;
+  border-radius: 9px;
+  background: #f5f7f8;
+}
+.locale-switcher button {
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 9px;
+  color: #60707d;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 650;
+}
+.locale-switcher button.active {
+  color: #075e57;
+  background: white;
+  box-shadow: 0 1px 4px rgb(23 34 47 / 12%);
+}
+.login-page {
+  position: relative;
+}
+.login-locale {
+  position: absolute;
+  top: 24px;
+  right: 24px;
+}
+@media (max-width: 640px) {
+  .login-locale {
+    top: 14px;
+    right: 14px;
   }
 }

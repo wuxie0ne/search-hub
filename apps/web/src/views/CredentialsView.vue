@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { request } from "@/api";
+import { t } from "@/i18n";
 
 interface Provider {
   instanceId: string;
@@ -58,10 +59,10 @@ const quotaUnitLabels: Record<string, string> = {
   usd: "美元"
 };
 function statusLabel(status: string) {
-  return statusLabels[status] ?? status;
+  return t(statusLabels[status] ?? status);
 }
 function quotaUnitLabel(unit: string) {
-  return quotaUnitLabels[unit] ?? unit;
+  return t(quotaUnitLabels[unit] ?? unit);
 }
 
 const form = reactive({
@@ -93,7 +94,7 @@ async function loadCredentials() {
       )
     ).credentials;
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "Key 加载失败");
+    ElMessage.error(error instanceof Error ? error.message : t("Key 加载失败"));
   } finally {
     loading.value = false;
   }
@@ -138,24 +139,28 @@ async function save() {
         body: JSON.stringify({ ...form, ...(form.secret ? {} : { secret: undefined }) })
       });
     } else {
-      if (!form.secret) throw new Error("请输入 API Key");
+      if (!form.secret) throw new Error(t("请输入 API Key"));
       await request(`/api/admin/v1/providers/${selectedProvider.value}/credentials`, {
         method: "POST",
         body: JSON.stringify(form)
       });
     }
     dialog.value = false;
-    ElMessage.success("Key 已保存");
+    ElMessage.success(t("Key 已保存"));
     await loadCredentials();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "保存失败");
+    ElMessage.error(error instanceof Error ? error.message : t("保存失败"));
   }
 }
 async function remove(credential: Credential) {
   try {
-    await ElMessageBox.confirm(`确定永久删除 ${credential.alias}？`, "删除 Key", {
-      type: "warning"
-    });
+    await ElMessageBox.confirm(
+      t("确定永久删除 {name}？", { name: credential.alias }),
+      t("删除 Key"),
+      {
+        type: "warning"
+      }
+    );
   } catch {
     return;
   }
@@ -163,21 +168,21 @@ async function remove(credential: Credential) {
     await request(`/api/admin/v1/credentials/${credential.id}`, { method: "DELETE" });
     await loadCredentials();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "删除失败");
+    ElMessage.error(error instanceof Error ? error.message : t("删除失败"));
   }
 }
 async function reset(credential: Credential) {
   try {
     await request(`/api/admin/v1/credentials/${credential.id}/reset`, { method: "POST" });
-    ElMessage.success("Key 已恢复");
+    ElMessage.success(t("Key 已恢复"));
     await loadCredentials();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "恢复失败");
+    ElMessage.error(error instanceof Error ? error.message : t("恢复失败"));
   }
 }
 async function test(credential: Credential) {
   try {
-    await ElMessageBox.confirm("此操作会调用真实渠道接口并可能消耗额度。", "测试 Key", {
+    await ElMessageBox.confirm(t("此操作会调用真实渠道接口并可能消耗额度。"), t("测试 Key"), {
       type: "warning"
     });
   } catch {
@@ -189,10 +194,10 @@ async function test(credential: Credential) {
       `/api/admin/v1/credentials/${credential.id}/test`,
       { method: "POST" }
     );
-    ElMessage.success(`搜索测试返回 ${result.result_count} 条结果`);
+    ElMessage.success(t("搜索测试返回 {count} 条结果", { count: result.result_count }));
     await loadCredentials();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "Key 测试失败");
+    ElMessage.error(error instanceof Error ? error.message : t("Key 测试失败"));
   } finally {
     testingId.value = null;
   }
@@ -207,8 +212,8 @@ onMounted(loadProviders);
   <section class="page-section" v-loading="loading">
     <div class="toolbar">
       <div>
-        <p class="eyebrow">Key 池</p>
-        <h2>渠道 API Key</h2>
+        <p class="eyebrow">{{ t("Key 池") }}</p>
+        <h2>{{ t("渠道 API Key") }}</h2>
       </div>
       <div style="display: flex; gap: 10px; flex-wrap: wrap">
         <el-select
@@ -222,109 +227,125 @@ onMounted(loadProviders);
             :label="provider.name"
             :value="provider.instanceId"
         /></el-select>
-        <el-button type="primary" @click="openCreate">添加 Key</el-button>
+        <el-button type="primary" @click="openCreate">{{ t("添加 Key") }}</el-button>
       </div>
     </div>
     <article class="panel">
       <el-table :data="credentials" row-key="id" size="small">
-        <el-table-column prop="alias" label="别名" min-width="140"
+        <el-table-column prop="alias" :label="t('别名')" min-width="140"
           ><template #default="{ row }"
             ><strong>{{ row.alias }}</strong
             ><br /><span class="mono">{{ row.credential_type }}</span></template
           ></el-table-column
         >
-        <el-table-column prop="masked_secret" label="密钥" width="130"
+        <el-table-column prop="masked_secret" :label="t('密钥')" width="130"
           ><template #default="{ row }"
             ><span class="mono">{{ row.masked_secret }}</span></template
           ></el-table-column
         >
-        <el-table-column label="状态" width="105"
+        <el-table-column :label="t('状态')" width="105"
           ><template #default="{ row }"
             ><el-tag :type="statusType(row.status)" size="small">{{
               statusLabel(row.status)
             }}</el-tag></template
           ></el-table-column
         >
-        <el-table-column label="RPM / 并发" width="125"
+        <el-table-column :label="t('RPM / 并发')" width="125"
           ><template #default="{ row }"
             >{{ row.rpm_limit ?? "∞" }} / {{ row.max_concurrency }}</template
           ></el-table-column
         >
-        <el-table-column label="实时用量" width="120"
+        <el-table-column :label="t('实时用量')" width="120"
           ><template #default="{ row }"
-            >{{ row.rpm_used }} RPM<br />{{ row.inflight }} 个进行中</template
+            >{{ row.rpm_used }} RPM<br />{{
+              t("{count} 个进行中", { count: row.inflight })
+            }}</template
           ></el-table-column
         >
-        <el-table-column label="累计用量" width="140"
+        <el-table-column :label="t('累计用量')" width="140"
           ><template #default="{ row }"
-            >{{ row.total_requests }} 次请求<br /><span style="color: var(--muted)"
-              >{{ row.total_failures }} 次失败</span
+            >{{ t("{count} 次请求", { count: row.total_requests }) }}<br /><span
+              style="color: var(--muted)"
+              >{{ t("{count} 次失败", { count: row.total_failures }) }}</span
             ></template
           ></el-table-column
         >
-        <el-table-column label="额度" min-width="175"
+        <el-table-column :label="t('额度')" min-width="175"
           ><template #default="{ row }"
-            >{{ row.daily_used }} / {{ row.daily_quota ?? "未知" }} / 日<br />{{
-              row.monthly_used
-            }}
-            / {{ row.monthly_quota ?? "未知" }} / 月<br /><span class="mono">{{
-              quotaUnitLabel(row.quota_unit)
-            }}</span></template
+            >{{
+              t("{used} / {quota} / 日", {
+                used: row.daily_used,
+                quota: row.daily_quota ?? t("未知")
+              })
+            }}<br />{{
+              t("{used} / {quota} / 月", {
+                used: row.monthly_used,
+                quota: row.monthly_quota ?? t("未知")
+              })
+            }}<br /><span class="mono">{{ quotaUnitLabel(row.quota_unit) }}</span></template
           ></el-table-column
         >
-        <el-table-column label="最近错误" min-width="180" show-overflow-tooltip
+        <el-table-column :label="t('最近错误')" min-width="180" show-overflow-tooltip
           ><template #default="{ row }"
             ><span class="danger">{{ row.last_error ?? "—" }}</span></template
           ></el-table-column
         >
-        <el-table-column label="操作" width="230" fixed="right"
+        <el-table-column :label="t('操作')" width="230" fixed="right"
           ><template #default="{ row }"
-            ><el-button link type="primary" @click="openEdit(row)">编辑</el-button
-            ><el-button link :loading="testingId === row.id" @click="test(row)">测试</el-button
-            ><el-button link @click="reset(row)">恢复</el-button
-            ><el-button link type="danger" @click="remove(row)">删除</el-button></template
+            ><el-button link type="primary" @click="openEdit(row)">{{ t("编辑") }}</el-button
+            ><el-button link :loading="testingId === row.id" @click="test(row)">{{
+              t("测试")
+            }}</el-button
+            ><el-button link @click="reset(row)">{{ t("恢复") }}</el-button
+            ><el-button link type="danger" @click="remove(row)">{{
+              t("删除")
+            }}</el-button></template
           ></el-table-column
         >
       </el-table>
     </article>
     <el-dialog
       v-model="dialog"
-      :title="editingId ? '编辑 Key' : '添加 Key'"
+      :title="editingId ? t('编辑 Key') : t('添加 Key')"
       width="min(650px, 94vw)"
     >
       <el-form label-position="top">
         <div class="form-grid">
-          <el-form-item label="别名"><el-input v-model="form.alias" /></el-form-item>
-          <el-form-item label="凭据类型"><el-input v-model="form.credential_type" /></el-form-item>
+          <el-form-item :label="t('别名')"><el-input v-model="form.alias" /></el-form-item>
+          <el-form-item :label="t('凭据类型')"
+            ><el-input v-model="form.credential_type"
+          /></el-form-item>
           <el-form-item label="API Key" class="wide"
             ><el-input
               v-model="form.secret"
               type="password"
               show-password
-              :placeholder="editingId ? '留空则保留现有 Key' : '渠道 API Key'"
+              :placeholder="editingId ? t('留空则保留现有 Key') : t('渠道 API Key')"
           /></el-form-item>
-          <el-form-item label="权重"
+          <el-form-item :label="t('权重')"
             ><el-input-number v-model="form.weight" :min="1" :max="1000"
           /></el-form-item>
-          <el-form-item label="RPM 上限"
+          <el-form-item :label="t('RPM 上限')"
             ><el-input-number v-model="form.rpm_limit" :min="1"
           /></el-form-item>
-          <el-form-item label="最大并发数"
+          <el-form-item :label="t('最大并发数')"
             ><el-input-number v-model="form.max_concurrency" :min="1"
           /></el-form-item>
-          <el-form-item label="每日额度"
+          <el-form-item :label="t('每日额度')"
             ><el-input-number v-model="form.daily_quota" :min="0"
           /></el-form-item>
-          <el-form-item label="每月额度"
+          <el-form-item :label="t('每月额度')"
             ><el-input-number v-model="form.monthly_quota" :min="0"
           /></el-form-item>
-          <el-form-item label="额度单位"><el-input v-model="form.quota_unit" /></el-form-item>
-          <el-form-item label="额度时区"><el-input v-model="form.quota_timezone" /></el-form-item>
+          <el-form-item :label="t('额度单位')"><el-input v-model="form.quota_unit" /></el-form-item>
+          <el-form-item :label="t('额度时区')"
+            ><el-input v-model="form.quota_timezone"
+          /></el-form-item>
         </div>
       </el-form>
       <template #footer
-        ><el-button @click="dialog = false">取消</el-button
-        ><el-button type="primary" @click="save">保存 Key</el-button></template
+        ><el-button @click="dialog = false">{{ t("取消") }}</el-button
+        ><el-button type="primary" @click="save">{{ t("保存 Key") }}</el-button></template
       >
     </el-dialog>
   </section>

@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 
 import { request, withQuery } from "@/api";
+import { dateLocale, t } from "@/i18n";
 
 interface Overview {
   requests: number;
@@ -35,19 +36,22 @@ const statusLabels: Record<string, string> = {
   failure: "失败"
 };
 function statusLabel(status: string) {
-  return statusLabels[status] ?? status;
+  return t(statusLabels[status] ?? status);
 }
 const range = ref("24h");
 const loading = ref(false);
 const overview = ref<Overview | null>(null);
 const providers = ref<ProviderStat[]>([]);
 const failures = ref<SearchLog[]>([]);
-const ranges = [
-  ["1h", "最近 1 小时"],
-  ["24h", "最近 24 小时"],
-  ["7d", "最近 7 天"],
-  ["30d", "最近 30 天"]
-] as const;
+const ranges = computed(
+  () =>
+    [
+      ["1h", t("最近 1 小时")],
+      ["24h", t("最近 24 小时")],
+      ["7d", t("最近 7 天")],
+      ["30d", t("最近 30 天")]
+    ] as const
+);
 const selectedProviders = computed(() =>
   [...providers.value].sort((a, b) => b.request_count - a.request_count).slice(0, 8)
 );
@@ -77,7 +81,7 @@ async function load() {
     providers.value = providerResponse.providers;
     failures.value = logResponse.logs.filter((log) => log.status !== "success").slice(0, 6);
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "概览加载失败");
+    ElMessage.error(error instanceof Error ? error.message : t("概览加载失败"));
   } finally {
     loading.value = false;
   }
@@ -89,8 +93,8 @@ onMounted(load);
   <section class="page-section" v-loading="loading">
     <div class="toolbar">
       <div>
-        <p class="eyebrow">流量与可靠性</p>
-        <h2>系统概览</h2>
+        <p class="eyebrow">{{ t("流量与可靠性") }}</p>
+        <h2>{{ t("系统概览") }}</h2>
       </div>
       <el-segmented
         v-model="range"
@@ -100,33 +104,43 @@ onMounted(load);
     </div>
     <div class="metric-grid" v-if="overview">
       <article class="metric">
-        <span class="metric-label">请求数</span
-        ><strong class="metric-value">{{ overview.requests.toLocaleString() }}</strong>
-        <div class="metric-note">所选时间范围</div>
+        <span class="metric-label">{{ t("请求数") }}</span><strong class="metric-value">{{
+          overview.requests.toLocaleString(dateLocale)
+        }}</strong>
+        <div class="metric-note">{{ t("所选时间范围") }}</div>
       </article>
       <article class="metric">
-        <span class="metric-label">API 成功率</span
-        ><strong class="metric-value">{{ (overview.success_rate * 100).toFixed(1) }}%</strong>
-        <div class="metric-note">{{ (overview.nonempty_rate * 100).toFixed(1) }}% 非空结果</div>
+        <span class="metric-label">{{ t("API 成功率") }}</span><strong class="metric-value"
+          >{{ (overview.success_rate * 100).toFixed(1) }}%</strong
+        >
+        <div class="metric-note">
+          {{
+            t("{rate}% 非空结果", {
+              rate: (overview.nonempty_rate * 100).toFixed(1)
+            })
+          }}
+        </div>
       </article>
       <article class="metric">
-        <span class="metric-label">平均延迟</span
-        ><strong class="metric-value">{{ overview.avg_latency_ms.toFixed(0) }} ms</strong>
+        <span class="metric-label">{{ t("平均延迟") }}</span><strong class="metric-value"
+          >{{ overview.avg_latency_ms.toFixed(0) }} ms</strong
+        >
         <div class="metric-note">P95 {{ overview.p95_latency_ms.toFixed(0) }} ms</div>
       </article>
       <article class="metric">
-        <span class="metric-label">已启用渠道</span
-        ><strong class="metric-value"
+        <span class="metric-label">{{ t("已启用渠道") }}</span><strong class="metric-value"
           >{{ overview.providers.enabled }} / {{ overview.providers.total }}</strong
         >
-        <div class="metric-note">{{ overview.credentials.active }} 个可用 Key</div>
+        <div class="metric-note">
+          {{ t("{count} 个可用 Key", { count: overview.credentials.active }) }}
+        </div>
       </article>
     </div>
     <div class="split-grid">
       <article class="panel">
         <div class="panel-head">
-          <h3>渠道请求量</h3>
-          <span class="mono">请求数</span>
+          <h3>{{ t("渠道请求量") }}</h3>
+          <span class="mono">{{ t("请求数") }}</span>
         </div>
         <div v-if="selectedProviders.length" class="bar-list">
           <div class="bar-row" v-for="provider in selectedProviders" :key="provider.provider_code">
@@ -140,24 +154,24 @@ onMounted(load);
             <span>{{ provider.request_count }}</span>
           </div>
         </div>
-        <div v-else class="empty">当前时间范围内没有渠道请求。</div>
+        <div v-else class="empty">{{ t("当前时间范围内没有渠道请求。") }}</div>
       </article>
       <article class="panel">
         <div class="panel-head">
-          <h3>Key 池</h3>
-          <router-link to="/credentials">管理</router-link>
+          <h3>{{ t("Key 池") }}</h3>
+          <router-link to="/credentials">{{ t("管理") }}</router-link>
         </div>
         <el-descriptions :column="1" border v-if="overview">
-          <el-descriptions-item label="Key 总数">{{
+          <el-descriptions-item :label="t('Key 总数')">{{
             overview.credentials.total
           }}</el-descriptions-item>
-          <el-descriptions-item label="可用">{{
+          <el-descriptions-item :label="t('可用')">{{
             overview.credentials.active
           }}</el-descriptions-item>
-          <el-descriptions-item label="冷却中"
+          <el-descriptions-item :label="t('冷却中')"
             ><span class="danger">{{ overview.credentials.cooldown }}</span></el-descriptions-item
           >
-          <el-descriptions-item label="额度耗尽"
+          <el-descriptions-item :label="t('额度耗尽')"
             ><span class="danger">{{ overview.credentials.exhausted }}</span></el-descriptions-item
           >
         </el-descriptions>
@@ -165,22 +179,27 @@ onMounted(load);
     </div>
     <article class="panel">
       <div class="panel-head">
-        <h3>最近失败记录</h3>
-        <router-link to="/logs">查看历史</router-link>
+        <h3>{{ t("最近失败记录") }}</h3>
+        <router-link to="/logs">{{ t("查看历史") }}</router-link>
       </div>
       <el-table v-if="failures.length" :data="failures" size="small">
-        <el-table-column prop="created_at" label="时间" width="190"
+        <el-table-column prop="created_at" :label="t('时间')" width="190"
           ><template #default="{ row }">{{
-            new Date(row.created_at).toLocaleString("zh-CN")
+            new Date(row.created_at).toLocaleString(dateLocale)
           }}</template></el-table-column
         >
-        <el-table-column prop="query_text" label="查询词" min-width="220" show-overflow-tooltip />
-        <el-table-column label="状态" width="100"
+        <el-table-column
+          prop="query_text"
+          :label="t('查询词')"
+          min-width="220"
+          show-overflow-tooltip
+        />
+        <el-table-column :label="t('状态')" width="100"
           ><template #default="{ row }">{{ statusLabel(row.status) }}</template></el-table-column
         >
-        <el-table-column prop="error_type" label="错误" width="150" />
+        <el-table-column prop="error_type" :label="t('错误')" width="150" />
       </el-table>
-      <div v-else class="empty">最近没有失败记录。</div>
+      <div v-else class="empty">{{ t("最近没有失败记录。") }}</div>
     </article>
   </section>
 </template>

@@ -1,3 +1,5 @@
+import { t } from "./i18n";
+
 const errorMessages: Record<string, string> = {
   validation_error: "请求参数校验失败",
   unauthorized: "登录已失效，请重新登录",
@@ -25,7 +27,7 @@ const errorMessages: Record<string, string> = {
 };
 
 function localizedError(code: string, fallback: string): string {
-  return errorMessages[code] ?? fallback;
+  return t(errorMessages[code] ?? fallback);
 }
 
 export class ApiError extends Error {

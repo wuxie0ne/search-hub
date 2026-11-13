@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { request } from "@/api";
+import { t } from "@/i18n";
 
 interface Provider {
   instanceId: string;
@@ -68,20 +69,20 @@ const capabilityLabels: Record<string, string> = {
   research: "深度研究"
 };
 function implementationLabel(status: string) {
-  return implementationLabels[status] ?? status;
+  return t(implementationLabels[status] ?? status);
 }
 function credentialModeLabel(mode: string) {
-  return credentialModeLabels[mode] ?? mode;
+  return t(credentialModeLabels[mode] ?? mode);
 }
 function capabilityLabel(capability: string) {
-  return capabilityLabels[capability] ?? capability;
+  return t(capabilityLabels[capability] ?? capability);
 }
 
 const statusFilter = ref("all");
 const filtered = computed(() =>
   providers.value.filter((provider) => {
-    const text =
-      `${provider.name} ${provider.code} ${provider.capabilities.join(" ")}`.toLowerCase();
+    const searchableCapabilities = provider.capabilities.map(capabilityLabel).join(" ");
+    const text = `${provider.name} ${provider.code} ${searchableCapabilities}`.toLowerCase();
     return (
       text.includes(filter.value.toLowerCase()) &&
       (statusFilter.value === "all" ||
@@ -97,7 +98,7 @@ async function load() {
       await request<{ providers: Provider[] }>("/api/admin/v1/providers")
     ).providers;
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "渠道加载失败");
+    ElMessage.error(error instanceof Error ? error.message : t("渠道加载失败"));
   } finally {
     loading.value = false;
   }
@@ -129,10 +130,10 @@ async function save() {
       })
     });
     editVisible.value = false;
-    ElMessage.success("渠道设置已保存");
+    ElMessage.success(t("渠道设置已保存"));
     await load();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "保存失败");
+    ElMessage.error(error instanceof Error ? error.message : t("保存失败"));
   }
 }
 async function toggle(provider: Provider) {
@@ -143,16 +144,16 @@ async function toggle(provider: Provider) {
     });
     await load();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "更新失败");
+    ElMessage.error(error instanceof Error ? error.message : t("更新失败"));
   }
 }
 async function testProvider(provider: Provider) {
   if (!provider.adapter_available) {
-    ElMessage.warning("该渠道尚未实现适配器。");
+    ElMessage.warning(t("该渠道尚未实现适配器。"));
     return;
   }
   try {
-    await ElMessageBox.confirm("此操作会调用真实搜索接口并可能消耗额度。", "测试渠道", {
+    await ElMessageBox.confirm(t("此操作会调用真实搜索接口并可能消耗额度。"), t("测试渠道"), {
       type: "warning"
     });
   } catch {
@@ -164,9 +165,9 @@ async function testProvider(provider: Provider) {
       `/api/admin/v1/providers/${provider.instanceId}/test`,
       { method: "POST" }
     );
-    ElMessage.success(`渠道测试返回 ${result.result_count} 条结果`);
+    ElMessage.success(t("渠道测试返回 {count} 条结果", { count: result.result_count }));
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "渠道测试失败");
+    ElMessage.error(error instanceof Error ? error.message : t("渠道测试失败"));
   } finally {
     testing.value = null;
   }
@@ -185,90 +186,104 @@ onMounted(load);
   <section class="page-section" v-loading="loading">
     <div class="toolbar">
       <div>
-        <p class="eyebrow">渠道目录</p>
-        <h2>搜索渠道</h2>
+        <p class="eyebrow">{{ t("渠道目录") }}</p>
+        <h2>{{ t("搜索渠道") }}</h2>
       </div>
       <div style="display: flex; gap: 10px; flex-wrap: wrap">
-        <el-input v-model="filter" placeholder="搜索渠道或能力" clearable style="width: 260px" />
+        <el-input
+          v-model="filter"
+          :placeholder="t('搜索渠道或能力')"
+          clearable
+          style="width: 260px"
+        />
         <el-select v-model="statusFilter" style="width: 130px"
-          ><el-option label="全部状态" value="all" /><el-option
-            label="已启用"
-            value="enabled" /><el-option label="已停用" value="disabled"
+          ><el-option :label="t('全部状态')" value="all" /><el-option
+            :label="t('已启用')"
+            value="enabled" /><el-option :label="t('已停用')" value="disabled"
         /></el-select>
-        <el-button @click="load">刷新</el-button>
+        <el-button @click="load">{{ t("刷新") }}</el-button>
       </div>
     </div>
     <article class="panel">
-      <el-table :data="filtered" row-key="instanceId" size="small">
-        <el-table-column prop="name" label="渠道" min-width="150">
+      <el-table
+        :data="filtered"
+        row-key="instanceId"
+        size="small"
+        :default-sort="{ prop: 'priority', order: 'ascending' }"
+      >
+        <el-table-column prop="name" :label="t('渠道')" min-width="150" sortable>
           <template #default="{ row }"
             ><strong>{{ row.name }}</strong
             ><br /><span class="mono">{{ row.code }}</span></template
           >
         </el-table-column>
-        <el-table-column label="启用" width="90"
+        <el-table-column prop="enabled" :label="t('启用')" width="90" sortable
           ><template #default="{ row }"
             ><el-switch :model-value="row.enabled" @change="toggle(row)" /></template
         ></el-table-column>
-        <el-table-column label="适配器" width="120"
+        <el-table-column prop="implementation_status" :label="t('适配器')" width="120" sortable
           ><template #default="{ row }"
             ><el-tag size="small" :type="statusType(row.implementation_status)">{{
               implementationLabel(row.implementation_status)
             }}</el-tag></template
           ></el-table-column
         >
-        <el-table-column label="认证方式" width="105"
+        <el-table-column prop="credential_mode" :label="t('认证方式')" width="105" sortable
           ><template #default="{ row }">{{
             credentialModeLabel(row.credential_mode)
           }}</template></el-table-column
         >
-        <el-table-column label="Key" width="85"
+        <el-table-column prop="available_credentials" :label="t('可用 Key')" width="95" sortable
           ><template #default="{ row }"
             >{{ row.available_credentials }} / {{ row.credential_count }}</template
           ></el-table-column
         >
-        <el-table-column prop="priority" label="优先级" width="80" />
-        <el-table-column prop="weight" label="权重" width="75" />
-        <el-table-column label="能力" min-width="230"
+        <el-table-column prop="priority" :label="t('优先级')" width="80" sortable />
+        <el-table-column prop="weight" :label="t('权重')" width="75" sortable />
+        <el-table-column :label="t('能力')" min-width="230"
           ><template #default="{ row }"
             ><div style="display: flex; gap: 4px; flex-wrap: wrap">
               <el-tag v-for="cap in row.capabilities" :key="cap" size="small" effect="plain">{{
-                cap
+                capabilityLabel(cap)
               }}</el-tag>
             </div></template
           ></el-table-column
         >
-        <el-table-column label="操作" width="185" fixed="right"
+        <el-table-column :label="t('操作')" width="185" fixed="right"
           ><template #default="{ row }"
-            ><el-button link type="primary" @click="openEdit(row)">配置</el-button
+            ><el-button link type="primary" @click="openEdit(row)">{{ t("配置") }}</el-button
             ><el-button
               link
               :loading="testing === row.code"
               :disabled="!row.adapter_available"
               @click="testProvider(row)"
-              >测试</el-button
+              >{{ t("测试") }}</el-button
             ></template
           ></el-table-column
         >
       </el-table>
     </article>
-    <el-dialog v-model="editVisible" :title="`配置 ${editing?.name}`" width="min(620px, 94vw)">
+    <el-dialog
+      v-model="editVisible"
+      :title="t('配置 {name}', { name: editing?.name ?? '' })"
+      width="min(620px, 94vw)"
+    >
       <el-form label-position="top">
         <div class="form-grid">
-          <el-form-item label="启用"><el-switch v-model="editForm.enabled" /></el-form-item>
-          <el-form-item label="优先级（数值越小越优先）"
+          <el-form-item :label="t('启用')"><el-switch v-model="editForm.enabled" /></el-form-item>
+          <el-form-item :label="t('优先级（数值越小越优先）')"
             ><el-input-number v-model="editForm.priority" :min="0" :max="10000"
           /></el-form-item>
-          <el-form-item label="权重"
+          <el-form-item :label="t('权重')"
             ><el-input-number v-model="editForm.weight" :min="1" :max="1000"
           /></el-form-item>
-          <el-form-item label="超时时间（毫秒）"
+          <el-form-item :label="t('超时时间（毫秒）')"
             ><el-input-number v-model="editForm.timeout_ms" :min="500" :max="120000" :step="500"
           /></el-form-item>
-          <el-form-item label="单个 Key 最大重试次数"
+          <el-form-item :label="t('单个 Key 最大重试次数')"
             ><el-input-number v-model="editForm.max_retries" :min="0" :max="3"
           /></el-form-item>
-          <el-form-item label="自定义接口地址" class="wide"
+          <el-form-item :label="t('自定义接口地址')" class="wide"
             ><el-input
               v-model="customEndpoint"
               placeholder="https://provider.example/full/endpoint"
@@ -276,8 +291,8 @@ onMounted(load);
         </div>
       </el-form>
       <template #footer
-        ><el-button @click="editVisible = false">取消</el-button
-        ><el-button type="primary" @click="save">保存设置</el-button></template
+        ><el-button @click="editVisible = false">{{ t("取消") }}</el-button
+        ><el-button type="primary" @click="save">{{ t("保存设置") }}</el-button></template
       >
     </el-dialog>
   </section>

@@ -7,7 +7,7 @@ const routes = [
     path: "/login",
     name: "login",
     component: () => import("@/views/LoginView.vue"),
-    meta: { public: true }
+    meta: { public: true, title: "管理员登录" }
   },
   {
     path: "/",

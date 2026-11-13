@@ -2,6 +2,8 @@
 import { ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
+import LocaleSwitcher from "@/components/LocaleSwitcher.vue";
+import { t } from "@/i18n";
 import { useAuthStore } from "@/stores/auth";
 
 const username = ref("");
@@ -18,7 +20,7 @@ async function submit() {
     await auth.login(username.value, password.value);
     await router.push(typeof route.query.redirect === "string" ? route.query.redirect : "/");
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "登录失败");
+    ElMessage.error(error instanceof Error ? error.message : t("登录失败"));
   } finally {
     loading.value = false;
   }
@@ -27,15 +29,16 @@ async function submit() {
 
 <template>
   <div class="login-page">
+    <LocaleSwitcher class="login-locale" />
     <section class="login-card">
       <span class="brand-mark">S</span>
       <h1>SearchHub</h1>
-      <p>管理搜索渠道、API Key、搜索质量与 Agent Token。</p>
+      <p>{{ t("管理搜索渠道、API Key、搜索质量与 Agent Token。") }}</p>
       <form @submit.prevent="submit">
         <el-input
           v-model="username"
           autocomplete="username"
-          placeholder="管理员账号"
+          :placeholder="t('管理员账号')"
           size="large"
         />
         <el-input
@@ -43,12 +46,12 @@ async function submit() {
           type="password"
           show-password
           autocomplete="current-password"
-          placeholder="密码"
+          :placeholder="t('密码')"
           size="large"
         />
-        <el-button native-type="submit" type="primary" size="large" :loading="loading"
-          >登录</el-button
-        >
+        <el-button native-type="submit" type="primary" size="large" :loading="loading">{{
+          t("登录")
+        }}</el-button>
       </form>
     </section>
   </div>
