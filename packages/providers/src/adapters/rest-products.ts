@@ -15,7 +15,7 @@ import { callRemoteMcpSearch, rowsFromMcpPayload, type RemoteMcpCaller } from ".
 function metadataFor(id: string): ProviderMetadata {
   const metadata = PROVIDER_CATALOG.find((provider) => provider.id === id);
   if (!metadata) throw new Error(`Unknown provider catalog entry ${id}`);
-  return { ...metadata, implementationStatus: "simulated" };
+  return metadata;
 }
 
 interface BuiltRequest {

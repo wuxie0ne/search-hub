@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { ProviderSearchInputSchema, type ProviderContext } from "@searchhub/provider-contract";
 
-import { createProviderRegistry } from "./index.js";
+import { createProviderRegistry, ExaAdapter } from "./index.js";
 import type { RemoteMcpSearchOptions } from "./remote-mcp.js";
 
 const extendedIds = [
@@ -64,6 +64,37 @@ describe("remaining provider adapters", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("maps Exa's hosted MCP Markdown response when no credential is configured", async () => {
+    const adapter = new ExaAdapter(undefined, async () => ({
+      text: `Title: Qwen3 Technical Report\nURL: https://arxiv.org/html/2505.09388\nPublished: 2025-05-14T00:00:00.000Z\nAuthor: Qwen Team\nHighlights:\n\nOfficial technical report.\n\nTitle: GitHub\nURL: https://github.com/QwenLM/qwen3\nPublished: N/A\nAuthor: N/A\nHighlights:\n\nSource repository.`
+    }));
+    const response = await adapter.search(
+      ProviderSearchInputSchema.parse({
+        query: "Qwen3",
+        maxResults: 2,
+        includeDomains: [],
+        excludeDomains: []
+      }),
+      context(false)
+    );
+
+    expect(response.rawResultCount).toBe(2);
+    expect(response.results).toEqual([
+      expect.objectContaining({
+        title: "Qwen3 Technical Report",
+        url: "https://arxiv.org/html/2505.09388",
+        snippet: "Official technical report.",
+        publishedAt: "2025-05-14T00:00:00.000Z",
+        author: "Qwen Team"
+      }),
+      expect.objectContaining({
+        title: "GitHub",
+        url: "https://github.com/QwenLM/qwen3",
+        snippet: "Source repository."
+      })
+    ]);
+  });
+
   it.each(extendedIds)("%s maps a mock response into unified results", async (providerId) => {
     const fixtures = JSON.parse(
       await readFile(resolve("tests/fixtures/provider/extended-responses.json"), "utf8")
@@ -101,7 +132,10 @@ describe("remaining provider adapters", () => {
     const registry = createProviderRegistry();
     expect(registry.listAdapters()).toHaveLength(26);
     expect(
-      registry.listMetadata().every((provider) => provider.implementationStatus === "simulated")
+      registry.listMetadata().every((provider) => provider.implementationStatus !== "planned")
     ).toBe(true);
+    for (const providerId of ["anysearch", "exa", "keenable", "parallel"]) {
+      expect(registry.getMetadata(providerId)?.implementationStatus).toBe("live_verified");
+    }
   });
 });

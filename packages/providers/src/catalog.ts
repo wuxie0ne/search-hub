@@ -41,7 +41,7 @@ const seeds: CatalogSeed[] = [
     credentialMode: "optional",
     capabilities: ["web_search"],
     protocol: "rest",
-    status: "simulated",
+    status: "live_verified",
     website: "https://anysearch.com",
     supportedFilters: noFilters
   },
@@ -82,7 +82,7 @@ const seeds: CatalogSeed[] = [
     credentialMode: "optional",
     capabilities: ["web_search"],
     protocol: "rest",
-    status: "simulated",
+    status: "live_verified",
     website: "https://keenable.ai"
   },
   {
@@ -137,7 +137,7 @@ const seeds: CatalogSeed[] = [
     credentialMode: "optional",
     capabilities: ["web_search", "research"],
     protocol: "mixed",
-    status: "simulated",
+    status: "live_verified",
     website: "https://parallel.ai",
     maxResults: 20,
     supportedFilters: { ...noFilters, pagination: false }
@@ -258,7 +258,7 @@ const seeds: CatalogSeed[] = [
     credentialMode: "optional",
     capabilities: ["web_search", "academic_search", "extract"],
     protocol: "mixed",
-    status: "simulated",
+    status: "live_verified",
     website: "https://exa.ai",
     maxResults: 25,
     supportedFilters: { ...noFilters, freshness: true, includeDomains: true, excludeDomains: true }

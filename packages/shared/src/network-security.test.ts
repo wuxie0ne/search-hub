@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  createPinnedLookup,
   htmlToSafeMarkdown,
   isBlockedIpAddress,
   resolvePublicAddresses,
@@ -42,6 +43,29 @@ describe("network security", () => {
     "https://example.com/#fragment"
   ])("rejects unsafe fetch URL %s", (url) => {
     expect(() => validateFetchUrl(url)).toThrow();
+  });
+
+  it("supports Node 24 lookup callback shapes for pinned addresses", async () => {
+    const lookup = createPinnedLookup([{ address: "93.184.216.34", family: 4 }]);
+    const single = await new Promise<{
+      address: string | { address: string; family: number }[];
+      family: number | undefined;
+    }>((resolve, reject) =>
+      lookup("example.com", {}, (error, address, family) =>
+        error ? reject(error) : resolve({ address, family })
+      )
+    );
+    const all = await new Promise<{
+      address: string | { address: string; family: number }[];
+      family: number | undefined;
+    }>((resolve, reject) =>
+      lookup("example.com", { all: true }, (error, address, family) =>
+        error ? reject(error) : resolve({ address, family })
+      )
+    );
+
+    expect(single).toEqual({ address: "93.184.216.34", family: 4 });
+    expect(all.address).toEqual([{ address: "93.184.216.34", family: 4 }]);
   });
 
   it("rejects a DNS answer containing any private address", async () => {

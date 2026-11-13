@@ -7,7 +7,7 @@ This plan turns the product specification into independently testable deliveries
 - `mise` pins the Node.js and pnpm toolchain. Run `mise install`, then `pnpm install --frozen-lockfile`.
 - Work is organized in small GitHub branches and pull requests. Each pull request covers one architectural boundary and includes tests, documentation, and its migration or deployment impact.
 - SQLite is embedded in the application and tests use temporary databases. RPM, leases, circuits, rate limits, and caches use an in-process runtime coordinator; the supported topology is one application instance.
-- Adapter status is evidence based: `implemented` means code and mock tests pass, `simulated` means fixtures validate the contract, and `live_verified` requires a recorded real-key verification. A health check alone never promotes an adapter to live verified.
+- Adapter status is evidence based: `implemented` means code and mock tests pass, `simulated` means fixtures validate the contract, and `live_verified` requires a recorded real upstream verification using a real credential or the provider's documented keyless access mode. A health check alone never promotes an adapter to live verified.
 - No secret, full API key, generated Agent token, or production response body is committed. Tests and examples use obvious fake values.
 
 ## Delivery phases
@@ -15,12 +15,12 @@ This plan turns the product specification into independently testable deliveries
 | Phase | Deliverable                                                                     | Quality gate                                                                        | Initial status                                                     |
 | ----- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | 0     | Monorepo, toolchain, configuration, Compose, database baseline, health checks   | Clean typecheck, tests, build, and Compose health checks pass                       | Complete                                                           |
-| 1     | Provider contract, registry, 26-entry catalog, normalizer, errors, all adapters | Mock fixtures pass for all 26 catalog entries                                       | Complete at simulated level                                        |
+| 1     | Provider contract, registry, 26-entry catalog, normalizer, errors, all adapters | Mock fixtures pass for all 26 catalog entries                                       | Complete; fixture gate passed                                      |
 | 2     | Encrypted credentials and process-local Key Pool                                | Shared-instance RPM/concurrency, TTL lease, quota, and state tests pass             | Complete for single-process deployment                             |
 | 3     | Auto/Fallback/Parallel/Single router, circuit breaker, cache, RRF               | Failure, empty, filter, timeout, and dedup tests pass                               | Complete                                                           |
 | 4     | Admin API and Vue operations console                                            | Provider, credential, token, search, monitoring, and audit workflows use API calls  | Complete                                                           |
 | 5     | MCP tools, prompts, resources, and Agent instructions                           | Official SDK tests pass for HTTP and stdio                                          | Complete at SDK level; external clients need operator verification |
-| 6     | All 26 target providers                                                         | Every catalog entry has an adapter and fixture test                                 | Complete at simulated level; live verification pending             |
+| 6     | All 26 target providers                                                         | Every catalog entry has an adapter and fixture test                                 | 4 keyless providers live verified; 22 simulated                    |
 | 7     | Production operations                                                           | Backups, retention, metrics, security audit, multi-architecture image, and runbooks | In progress                                                        |
 
 ## Architecture sequence
@@ -48,7 +48,7 @@ Shared contracts are changed through their owning package and require a typechec
 - Work branches use `feat/<scope>`, `fix/<scope>`, or `docs/<scope>`.
 - Pull requests state the behavior change, security impact, test commands, and known limitations.
 - Migrations are forward-only and reviewed with their rollback/restore procedure.
-- Provider verification records identify the provider, date, credential alias (never secret), endpoint, test query, and status.
+- Provider verification records identify the provider, date, credential alias or keyless mode, endpoint, test query, and status.
 
 ## Current completion checks
 

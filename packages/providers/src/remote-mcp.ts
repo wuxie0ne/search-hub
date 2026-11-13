@@ -11,11 +11,12 @@ export interface RemoteMcpSearchOptions {
   readonly headers?: Readonly<Record<string, string>>;
   readonly timeoutMs: number;
   readonly signal: AbortSignal;
+  readonly allowTextResult?: boolean;
 }
 
 export type RemoteMcpCaller = (options: RemoteMcpSearchOptions) => Promise<Record<string, unknown>>;
 
-function extractPayload(result: unknown): Record<string, unknown> {
+function extractPayload(result: unknown, allowTextResult = false): Record<string, unknown> {
   if (!result || typeof result !== "object" || Array.isArray(result)) {
     throw new ProviderError({
       code: "invalid_response",
@@ -47,6 +48,7 @@ function extractPayload(result: unknown): Record<string, unknown> {
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
             return parsed as Record<string, unknown>;
         } catch {
+          if (allowTextResult) return { text: item.text };
           throw new ProviderError({
             code: "invalid_response",
             message: "Remote MCP returned non-JSON search text",
@@ -101,7 +103,7 @@ export async function callRemoteMcpSearch(
         affectsCredential: false
       });
     }
-    return extractPayload(response);
+    return extractPayload(response, options.allowTextResult ?? false);
   } catch (error) {
     if (error instanceof ProviderError) throw error;
     if (options.signal.aborted)

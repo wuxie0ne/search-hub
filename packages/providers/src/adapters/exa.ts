@@ -27,10 +27,33 @@ const metadata: ProviderMetadata = {
   },
   maxResults: 25,
   protocol: "mixed",
-  implementationStatus: "simulated",
+  implementationStatus: "live_verified",
   website: "https://exa.ai",
   signupUrl: "https://dashboard.exa.ai"
 };
+
+function rowsFromExaMcpPayload(payload: Record<string, unknown>): readonly unknown[] {
+  const structured = rowsFromMcpPayload(payload);
+  if (structured.length > 0 || typeof payload.text !== "string") return structured;
+  return payload.text.split(/\n(?=Title:\s)/).flatMap((block) => {
+    const title = /^Title:\s*(.+)$/m.exec(block)?.[1]?.trim();
+    const url = /^URL:\s*(https?:\/\/\S+)$/m.exec(block)?.[1]?.trim();
+    if (!url) return [];
+    const publishedDate = /^Published:\s*(.+)$/m.exec(block)?.[1]?.trim();
+    const author = /^Author:\s*(.+)$/m.exec(block)?.[1]?.trim();
+    const highlights = block.split(/^Highlights:\s*$/m)[1]?.trim();
+    return [
+      {
+        ...(title ? { title } : {}),
+        url,
+        ...(highlights ? { text: highlights } : {}),
+        ...(publishedDate && publishedDate !== "N/A" ? { publishedDate } : {}),
+        ...(author && author !== "N/A" ? { author } : {})
+      }
+    ];
+  });
+}
+
 const interval = { day: 1, week: 7, month: 30, year: 365 } as const;
 
 export class ExaAdapter extends BaseProviderAdapter {
@@ -51,9 +74,10 @@ export class ExaAdapter extends BaseProviderAdapter {
         toolNames: ["web_search_exa"],
         arguments: { query: input.query, numResults: input.maxResults },
         timeoutMs: context.timeoutMs,
-        signal: context.signal
+        signal: context.signal,
+        allowTextResult: true
       });
-      const rows = rowsFromMcpPayload(payload);
+      const rows = rowsFromExaMcpPayload(payload);
       const results = rows
         .flatMap((row) => {
           const item = asRecord(row);
@@ -62,7 +86,8 @@ export class ExaAdapter extends BaseProviderAdapter {
             title: item.title,
             url: item.url,
             snippet: item.text ?? item.snippet,
-            publishedAt: item.publishedDate
+            publishedAt: item.publishedDate,
+            author: item.author
           });
           return result ? [result] : [];
         })

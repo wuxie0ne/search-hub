@@ -25,7 +25,7 @@ const metadata: ProviderMetadata = {
   },
   maxResults: 20,
   protocol: "mixed",
-  implementationStatus: "simulated",
+  implementationStatus: "live_verified",
   website: "https://parallel.ai",
   signupUrl: "https://platform.parallel.ai"
 };

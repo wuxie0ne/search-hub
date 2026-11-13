@@ -11,7 +11,7 @@ Each provider has one adapter class and one catalog identity. Adding a provider 
 5. Keep credential acquisition outside the adapter.
 6. Add response fixtures and tests for request mapping, authentication location, pagination/filter handling, empty results, malformed JSON, 401, 403, 402, 429, timeout, and large/invalid URLs.
 7. Register the adapter in `createProviderRegistry` as an explicit construction, not a monolithic switch.
-8. Leave status at `simulated` after mocks pass. Promote to `live_verified` only after recording a real-key test.
+8. Leave status at `simulated` after mocks pass. Promote to `live_verified` only after recording a real upstream test using a real credential or the documented keyless mode.
 
 ## Credential boundaries
 
@@ -21,12 +21,12 @@ Custom endpoints are complete endpoint URLs. SearchHub does not append an implic
 
 ## Verification record
 
-Keep real-key evidence outside the Git repository. Record:
+Keep sensitive live-verification evidence outside the Git repository. Record:
 
 ```text
 Provider:
 Date (UTC):
-Credential alias:
+Credential alias: (use `N/A - keyless` for credential-free verification)
 Endpoint mode: default | custom
 Test query:
 HTTP/result status:

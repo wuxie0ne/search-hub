@@ -1,7 +1,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { isIP } from "node:net";
+import { isIP, type LookupFunction } from "node:net";
 import { Readable } from "node:stream";
 
 import { load } from "cheerio";
@@ -163,6 +163,32 @@ function responseText(response: IncomingMessage, maxBytes = MAX_DOWNLOAD_BYTES):
   });
 }
 
+export function createPinnedLookup(
+  addresses: readonly { readonly address: string; readonly family: number }[]
+): LookupFunction {
+  let cursor = 0;
+  return (_hostname, options, callback) => {
+    const eligible =
+      options.family === 4 || options.family === 6
+        ? addresses.filter((address) => address.family === options.family)
+        : addresses;
+    if (eligible.length === 0) {
+      callback(new Error("No public address available"), "", 0);
+      return;
+    }
+    if (options.all) {
+      callback(
+        null,
+        eligible.map((address) => ({ ...address }))
+      );
+      return;
+    }
+    const candidate = eligible[cursor % eligible.length]!;
+    cursor += 1;
+    callback(null, candidate.address, candidate.family);
+  };
+}
+
 async function requestPinned(
   url: URL,
   signal: AbortSignal,
@@ -172,7 +198,6 @@ async function requestPinned(
   const addresses = await resolvePublicAddresses(url.hostname);
   return new Promise((resolve, reject) => {
     const requestFn = url.protocol === "https:" ? httpsRequest : httpRequest;
-    let selected = 0;
     const request = requestFn(
       url,
       {
@@ -189,15 +214,7 @@ async function requestPinned(
           ...options.headers
         },
         timeout: timeoutMs,
-        lookup: (_hostname, _options, callback) => {
-          const address = addresses[Math.min(selected, addresses.length - 1)];
-          selected += 1;
-          if (!address) {
-            callback(new Error("No public address available"), "", 0);
-            return;
-          }
-          callback(null, address.address, address.family);
-        }
+        lookup: createPinnedLookup(addresses)
       },
       resolve
     );

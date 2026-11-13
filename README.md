@@ -8,7 +8,7 @@ SearchHub is a self-hosted search gateway and MCP server. It gives agents one se
 - Hono REST API and official MCP TypeScript SDK server.
 - Streamable HTTP MCP transport with Bearer authentication and session isolation, plus stdio transport.
 - Six MCP tools, six prompts, four static resources, and a provider-capability resource template.
-- A 26-provider catalog with adapters for all target channels. REST and hosted MCP protocol paths have deterministic request/response fixtures; every channel starts as `simulated` until an operator completes real-key verification.
+- A 26-provider catalog with adapters for all target channels. REST and hosted MCP protocol paths have deterministic request/response fixtures; channels remain `simulated` until an operator completes real credential or documented keyless verification.
 - SQLite schema with WAL, foreign keys, bounded lock waits, and forward-only startup migrations.
 - Process-local RPM, concurrency, leases, cooldown, circuit breaker, search cache, and rate limits for a single-instance deployment.
 - AES-256-GCM provider credential storage, Argon2id administrator passwords, hashed Agent tokens, CSRF checks, login lockout, and audit logging.
@@ -16,7 +16,7 @@ SearchHub is a self-hosted search gateway and MCP server. It gives agents one se
 - Vue 3 operations console for providers, credentials, search comparison, monitoring, tokens, history, settings, and audit logs.
 - SSRF-resistant public URL fetching and provider HTTP transport with DNS resolution, private-address checks, pinned connections, redirect validation, size limits, and timeouts.
 
-Adapters without mock tests are explicitly `planned`. Mock-tested adapters are `simulated`. An adapter is promoted to `live_verified` only after an operator runs it with a real provider credential and records the verification.
+Adapters without mock tests are explicitly `planned`. Mock-tested adapters are `simulated`. An adapter is promoted to `live_verified` only after an operator runs it with a real provider credential or documented keyless mode and records the verification.
 
 ## Quick start
 

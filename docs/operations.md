@@ -18,7 +18,7 @@ The server rejects data/query fragments and private provider endpoints. It also 
 - Review success rate, non-empty rate, valid URL rate, P95 latency, and failures.
 - Inspect cooling and exhausted credentials before assuming a provider outage.
 - Use a provider test only after checking passive metrics. Provider tests consume real quota.
-- Keep all adapters at `simulated` until their protected live-verification record exists.
+- Keep unverified adapters at `simulated` until their protected live-verification record exists. Credential-free verification is valid for providers with a working keyless mode.
 - Confirm free space for `data/searchhub.db`, its WAL file, and retained backups.
 
 ## Backups
