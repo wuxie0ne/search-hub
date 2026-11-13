@@ -1,3 +1,33 @@
+const errorMessages: Record<string, string> = {
+  validation_error: "请求参数校验失败",
+  unauthorized: "登录已失效，请重新登录",
+  forbidden: "没有执行此操作的权限",
+  rate_limited: "请求过于频繁，请稍后重试",
+  daily_limit: "已达到每日请求限额",
+  monthly_limit: "已达到每月请求限额",
+  origin_forbidden: "当前来源地址不被允许",
+  csrf_failed: "安全校验失败，请刷新页面后重试",
+  invalid_credentials: "账号或密码错误",
+  payload_too_large: "请求内容过大",
+  not_found: "请求的资源不存在",
+  not_implemented: "该功能尚未实现",
+  provider_unavailable: "指定渠道当前不可用",
+  unsupported_filters: "没有渠道支持所选的过滤条件",
+  all_providers_failed: "所有搜索渠道均调用失败",
+  no_results: "没有找到搜索结果",
+  circuit_open: "搜索渠道暂时熔断，请稍后重试",
+  search_timeout: "搜索超时",
+  request_cancelled: "请求已取消",
+  invalid_or_unreachable_url: "网址无效或无法访问",
+  search_failed: "搜索失败",
+  request_failed: "请求失败",
+  internal_error: "服务内部错误"
+};
+
+function localizedError(code: string, fallback: string): string {
+  return errorMessages[code] ?? fallback;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -43,12 +73,9 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
     ) {
       window.dispatchEvent(new CustomEvent("searchhub:unauthorized"));
     }
-    throw new ApiError(
-      response.status,
-      String(error.code ?? "request_failed"),
-      String(error.message ?? `HTTP ${response.status}`),
-      error.details
-    );
+    const code = String(error.code ?? "request_failed");
+    const fallback = String(error.message ?? `HTTP ${response.status}`);
+    throw new ApiError(response.status, code, localizedError(code, fallback), error.details);
   }
   return body as T;
 }

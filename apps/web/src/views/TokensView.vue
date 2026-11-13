@@ -21,6 +21,14 @@ interface Provider {
   code: string;
   name: string;
 }
+const scopeLabels: Record<string, string> = {
+  "search:read": "搜索",
+  "fetch:read": "网页读取",
+  "providers:read": "渠道状态"
+};
+function scopeLabel(scope: string) {
+  return scopeLabels[scope] ?? scope;
+}
 const tokens = ref<Token[]>([]);
 const providers = ref<Provider[]>([]);
 const dialog = ref(false);
@@ -43,7 +51,7 @@ async function load() {
       )
     ]);
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "Unable to load tokens");
+    ElMessage.error(error instanceof Error ? error.message : "Token 加载失败");
   }
 }
 function openCreate() {
@@ -68,14 +76,14 @@ async function createToken() {
     plaintext.value = response.token.plaintext;
     await load();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "Token creation failed");
+    ElMessage.error(error instanceof Error ? error.message : "Token 创建失败");
   }
 }
 async function revoke(token: Token) {
   try {
     await ElMessageBox.confirm(
-      `Revoke ${token.name}? Existing clients will immediately lose access.`,
-      "Revoke token",
+      `确定撤销 ${token.name}？已接入的客户端会立即失去访问权限。`,
+      "撤销 Token",
       { type: "warning" }
     );
   } catch {
@@ -85,12 +93,12 @@ async function revoke(token: Token) {
     await request(`/api/admin/v1/tokens/${token.id}`, { method: "DELETE" });
     await load();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "Revoke failed");
+    ElMessage.error(error instanceof Error ? error.message : "撤销失败");
   }
 }
 async function copy(value: string) {
   await navigator.clipboard.writeText(value);
-  ElMessage.success("Copied");
+  ElMessage.success("已复制");
 }
 onMounted(load);
 </script>
@@ -99,20 +107,20 @@ onMounted(load);
   <section class="page-section">
     <div class="toolbar">
       <div>
-        <p class="eyebrow">Agent access</p>
-        <h2>API and MCP tokens</h2>
+        <p class="eyebrow">Agent 接入</p>
+        <h2>API 与 MCP Token</h2>
       </div>
-      <el-button type="primary" @click="openCreate">Create token</el-button>
+      <el-button type="primary" @click="openCreate">创建 Token</el-button>
     </div>
     <article class="panel">
       <el-table :data="tokens" size="small">
-        <el-table-column prop="name" label="Name" min-width="150"
+        <el-table-column prop="name" label="名称" min-width="150"
           ><template #default="{ row }"
             ><strong>{{ row.name }}</strong
             ><br /><span class="mono">{{ row.token_prefix }}…</span></template
           ></el-table-column
         >
-        <el-table-column label="Scopes" min-width="230"
+        <el-table-column label="权限范围" min-width="230"
           ><template #default="{ row }"
             ><div style="display: flex; gap: 4px; flex-wrap: wrap">
               <el-tag v-for="scope in row.scopes" :key="scope" size="small" effect="plain">{{
@@ -121,75 +129,75 @@ onMounted(load);
             </div></template
           ></el-table-column
         >
-        <el-table-column label="Provider allowlist" min-width="150"
+        <el-table-column label="渠道白名单" min-width="150"
           ><template #default="{ row }">{{
-            row.allowed_providers.length ? row.allowed_providers.join(", ") : "All providers"
+            row.allowed_providers.length ? row.allowed_providers.join(", ") : "全部渠道"
           }}</template></el-table-column
         >
-        <el-table-column label="Limits" min-width="160"
+        <el-table-column label="限额" min-width="160"
           ><template #default="{ row }"
-            >{{ row.rpm_limit ?? "∞" }} RPM · {{ row.daily_limit ?? "∞" }} daily ·
-            {{ row.monthly_limit ?? "∞" }} monthly</template
+            >{{ row.rpm_limit ?? "∞" }} RPM · {{ row.daily_limit ?? "∞" }} / 日 ·
+            {{ row.monthly_limit ?? "∞" }} / 月</template
           ></el-table-column
         >
-        <el-table-column label="Last used" width="175"
+        <el-table-column label="最后使用" width="175"
           ><template #default="{ row }">{{
-            row.last_used_at ? new Date(row.last_used_at).toLocaleString() : "Never"
+            row.last_used_at ? new Date(row.last_used_at).toLocaleString("zh-CN") : "从未使用"
           }}</template></el-table-column
         >
-        <el-table-column label="State" width="90"
+        <el-table-column label="状态" width="90"
           ><template #default="{ row }"
             ><el-tag :type="row.enabled ? 'success' : 'danger'">{{
-              row.enabled ? "Active" : "Revoked"
+              row.enabled ? "有效" : "已撤销"
             }}</el-tag></template
           ></el-table-column
         >
-        <el-table-column label="Actions" width="90"
+        <el-table-column label="操作" width="90"
           ><template #default="{ row }"
             ><el-button v-if="row.enabled" link type="danger" @click="revoke(row)"
-              >Revoke</el-button
+              >撤销</el-button
             ></template
           ></el-table-column
         >
       </el-table>
     </article>
-    <el-dialog v-model="dialog" title="Create Agent token" width="min(620px, 94vw)">
+    <el-dialog v-model="dialog" title="创建 Agent Token" width="min(620px, 94vw)">
       <template v-if="!plaintext">
         <el-form label-position="top">
           <div class="form-grid">
-            <el-form-item label="Name" class="wide"
-              ><el-input v-model="form.name" placeholder="Codex laptop"
+            <el-form-item label="名称" class="wide"
+              ><el-input v-model="form.name" placeholder="例如：Codex 笔记本"
             /></el-form-item>
-            <el-form-item label="Scopes" class="wide"
+            <el-form-item label="权限范围" class="wide"
               ><el-select v-model="form.scopes" multiple
-                ><el-option label="Search" value="search:read" /><el-option
-                  label="Fetch"
+                ><el-option label="搜索" value="search:read" /><el-option
+                  label="网页读取"
                   value="fetch:read" /><el-option
-                  label="Provider status"
+                  label="渠道状态"
                   value="providers:read" /></el-select
             ></el-form-item>
-            <el-form-item label="Provider allowlist" class="wide"
+            <el-form-item label="渠道白名单" class="wide"
               ><el-select
                 v-model="form.allowed_providers"
                 multiple
                 filterable
-                placeholder="Leave empty for all providers"
+                placeholder="留空表示允许全部渠道"
                 ><el-option
                   v-for="provider in providers"
                   :key="provider.code"
                   :label="provider.name"
                   :value="provider.code" /></el-select
             ></el-form-item>
-            <el-form-item label="RPM limit"
+            <el-form-item label="每分钟限额"
               ><el-input-number v-model="form.rpm_limit" :min="1"
             /></el-form-item>
-            <el-form-item label="Daily limit"
+            <el-form-item label="每日限额"
               ><el-input-number v-model="form.daily_limit" :min="1"
             /></el-form-item>
-            <el-form-item label="Monthly limit"
+            <el-form-item label="每月限额"
               ><el-input-number v-model="form.monthly_limit" :min="1"
             /></el-form-item>
-            <el-form-item label="Expiry"
+            <el-form-item label="有效期"
               ><el-date-picker
                 v-model="form.expires_at"
                 type="datetime"
@@ -199,14 +207,14 @@ onMounted(load);
         </el-form>
       </template>
       <template v-else>
-        <p>This token is shown once. Store it in the Agent secret store and never commit it.</p>
+        <p>该 Token 仅显示一次。请保存到 Agent 的密钥存储中，不要提交到 Git。</p>
         <div class="secret-once mono">{{ plaintext }}</div>
-        <el-button style="margin-top: 12px" @click="copy(plaintext)">Copy token</el-button>
+        <el-button style="margin-top: 12px" @click="copy(plaintext)">复制 Token</el-button>
       </template>
       <template #footer
-        ><el-button @click="dialog = false">{{ plaintext ? "Close" : "Cancel" }}</el-button
+        ><el-button @click="dialog = false">{{ plaintext ? "关闭" : "取消" }}</el-button
         ><el-button v-if="!plaintext" type="primary" :disabled="!form.name" @click="createToken"
-          >Create</el-button
+          >创建</el-button
         ></template
       >
     </el-dialog>

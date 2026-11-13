@@ -18,7 +18,7 @@ async function submit() {
     await auth.login(username.value, password.value);
     await router.push(typeof route.query.redirect === "string" ? route.query.redirect : "/");
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "Login failed");
+    ElMessage.error(error instanceof Error ? error.message : "登录失败");
   } finally {
     loading.value = false;
   }
@@ -30,15 +30,12 @@ async function submit() {
     <section class="login-card">
       <span class="brand-mark">S</span>
       <h1>SearchHub</h1>
-      <p>
-        Administrator access for provider routing, credentials, quality monitoring, and Agent
-        tokens.
-      </p>
+      <p>管理搜索渠道、API Key、搜索质量与 Agent Token。</p>
       <form @submit.prevent="submit">
         <el-input
           v-model="username"
           autocomplete="username"
-          placeholder="Administrator"
+          placeholder="管理员账号"
           size="large"
         />
         <el-input
@@ -46,11 +43,11 @@ async function submit() {
           type="password"
           show-password
           autocomplete="current-password"
-          placeholder="Password"
+          placeholder="密码"
           size="large"
         />
         <el-button native-type="submit" type="primary" size="large" :loading="loading"
-          >Sign in</el-button
+          >登录</el-button
         >
       </form>
     </section>

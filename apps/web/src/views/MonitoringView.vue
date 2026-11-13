@@ -29,6 +29,17 @@ interface ProviderStat {
   avg_latency_ms: number;
   p95_latency_ms: number;
 }
+const healthLabels: Record<string, string> = {
+  healthy: "健康",
+  degraded: "降级",
+  unavailable: "不可用",
+  disabled: "已停用",
+  unconfigured: "未配置",
+  unknown: "未知"
+};
+function healthLabel(health: string) {
+  return healthLabels[health] ?? health;
+}
 const statuses = ref<ProviderStatus[]>([]);
 const stats = ref<ProviderStat[]>([]);
 const quality = ref<Quality | null>(null);
@@ -47,7 +58,7 @@ async function load() {
     stats.value = statResponse.providers;
     quality.value = qualityResponse.quality;
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "Monitoring failed to load");
+    ElMessage.error(error instanceof Error ? error.message : "监控数据加载失败");
   }
 }
 function healthType(health: string) {
@@ -66,75 +77,77 @@ onMounted(load);
   <section class="page-section">
     <div class="toolbar">
       <div>
-        <p class="eyebrow">Operational evidence</p>
-        <h2>Provider health and quality</h2>
+        <p class="eyebrow">运行证据</p>
+        <h2>渠道健康与搜索质量</h2>
       </div>
-      <el-button @click="load">Refresh</el-button>
+      <el-button @click="load">刷新</el-button>
     </div>
     <div class="metric-grid" v-if="quality">
       <article class="metric">
-        <span class="metric-label">Searches</span
+        <span class="metric-label">搜索次数</span
         ><strong class="metric-value">{{ quality.requests }}</strong>
       </article>
       <article class="metric">
-        <span class="metric-label">Returned results</span
+        <span class="metric-label">返回结果</span
         ><strong class="metric-value">{{ quality.total_results }}</strong>
       </article>
       <article class="metric">
-        <span class="metric-label">Valid URLs</span
+        <span class="metric-label">有效 URL</span
         ><strong class="metric-value">{{ quality.valid_urls }}</strong>
       </article>
       <article class="metric">
-        <span class="metric-label">Duplicates</span
+        <span class="metric-label">重复结果</span
         ><strong class="metric-value">{{ quality.duplicates }}</strong>
       </article>
     </div>
     <article class="panel">
       <div class="panel-head">
-        <h3>Live provider status</h3>
-        <span>No request means health can remain unknown</span>
+        <h3>渠道实时状态</h3>
+        <span>没有请求时健康状态可能保持未知</span>
       </div>
       <el-table :data="statuses" size="small">
-        <el-table-column prop="name" label="Provider" />
-        <el-table-column label="Health" width="115"
+        <el-table-column prop="name" label="渠道" />
+        <el-table-column label="健康状态" width="115"
           ><template #default="{ row }"
-            ><el-tag :type="healthType(row.health)" size="small">{{ row.health }}</el-tag></template
+            ><el-tag :type="healthType(row.health)" size="small">{{
+              healthLabel(row.health)
+            }}</el-tag></template
           ></el-table-column
         >
-        <el-table-column label="Enabled" width="90"
-          ><template #default="{ row }">{{ row.enabled ? "Yes" : "No" }}</template></el-table-column
+        <el-table-column label="启用" width="90"
+          ><template #default="{ row }">{{ row.enabled ? "是" : "否" }}</template></el-table-column
         >
-        <el-table-column label="Success rate" width="130"
+        <el-table-column label="成功率" width="130"
           ><template #default="{ row }">{{
-            row.successRate === undefined ? "Unknown" : `${(row.successRate * 100).toFixed(1)}%`
+            row.successRate === undefined ? "未知" : `${(row.successRate * 100).toFixed(1)}%`
           }}</template></el-table-column
         >
-        <el-table-column label="Average latency" width="150"
+        <el-table-column label="平均延迟" width="150"
           ><template #default="{ row }">{{
-            row.averageLatencyMs === undefined ? "Unknown" : `${row.averageLatencyMs.toFixed(0)} ms`
+            row.averageLatencyMs === undefined ? "未知" : `${row.averageLatencyMs.toFixed(0)} ms`
           }}</template></el-table-column
         >
-        <el-table-column label="Quota" width="100"
+        <el-table-column label="额度" width="100"
           ><template #default="{ row }">{{
-            row.quotaAvailable === null ? "Unknown" : row.quotaAvailable ? "Available" : "Exhausted"
+            row.quotaAvailable === null ? "未知" : row.quotaAvailable ? "可用" : "耗尽"
           }}</template></el-table-column
         >
       </el-table>
     </article>
     <article class="panel">
-      <div class="panel-head"><h3>Daily provider statistics</h3></div>
+      <div class="panel-head"><h3>渠道每日统计</h3></div>
       <el-table :data="stats" size="small">
-        <el-table-column prop="provider_name" label="Provider" />
-        <el-table-column prop="request_count" label="Requests" />
-        <el-table-column prop="success_count" label="Success" />
-        <el-table-column prop="failure_count" label="Failures" />
-        <el-table-column prop="empty_count" label="Empty" />
-        <el-table-column label="Average latency"
+        <el-table-column prop="provider_name" label="渠道" />
+        <el-table-column prop="request_count" label="请求数" />
+        <el-table-column prop="success_count" label="成功" />
+        <el-table-column prop="failure_count" label="失败" />
+        <el-table-column prop="empty_count" label="空结果" />
+        <el-table-column label="平均延迟"
           ><template #default="{ row }"
             >{{ row.avg_latency_ms.toFixed(0) }} ms</template
           ></el-table-column
         >
-        <el-table-column label="P95"
+        <el-table-column label="P95 延迟"
           ><template #default="{ row }"
             >{{ row.p95_latency_ms.toFixed(0) }} ms</template
           ></el-table-column

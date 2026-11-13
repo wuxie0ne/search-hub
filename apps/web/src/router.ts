@@ -13,49 +13,49 @@ const routes = [
     path: "/",
     name: "dashboard",
     component: () => import("@/views/DashboardView.vue"),
-    meta: { title: "Overview" }
+    meta: { title: "概览" }
   },
   {
     path: "/providers",
     name: "providers",
     component: () => import("@/views/ProvidersView.vue"),
-    meta: { title: "Providers" }
+    meta: { title: "搜索渠道" }
   },
   {
     path: "/credentials",
     name: "credentials",
     component: () => import("@/views/CredentialsView.vue"),
-    meta: { title: "Credentials" }
+    meta: { title: "Key 池" }
   },
   {
     path: "/search",
     name: "search",
     component: () => import("@/views/SearchView.vue"),
-    meta: { title: "Search Playground" }
+    meta: { title: "搜索调试" }
   },
   {
     path: "/monitoring",
     name: "monitoring",
     component: () => import("@/views/MonitoringView.vue"),
-    meta: { title: "Monitoring" }
+    meta: { title: "运行监控" }
   },
   {
     path: "/tokens",
     name: "tokens",
     component: () => import("@/views/TokensView.vue"),
-    meta: { title: "API Tokens" }
+    meta: { title: "API Token" }
   },
   {
     path: "/settings",
     name: "settings",
     component: () => import("@/views/SettingsView.vue"),
-    meta: { title: "Settings" }
+    meta: { title: "系统设置" }
   },
   {
     path: "/logs",
     name: "logs",
     component: () => import("@/views/LogsView.vue"),
-    meta: { title: "History & Audit" }
+    meta: { title: "历史与审计" }
   }
 ];
 

@@ -45,6 +45,34 @@ interface SearchResponse {
   latencyMs: number;
   cacheHit: boolean;
 }
+const intentOptions = [
+  ["general", "通用"],
+  ["news", "新闻"],
+  ["technical", "技术"],
+  ["academic", "学术"]
+] as const;
+const strategyOptions = [
+  ["auto", "自动"],
+  ["fallback", "顺序回退"],
+  ["parallel", "并行搜索"],
+  ["single", "指定渠道"]
+] as const;
+const freshnessOptions = [
+  ["day", "最近一天"],
+  ["week", "最近一周"],
+  ["month", "最近一月"],
+  ["year", "最近一年"]
+] as const;
+const attemptStatusLabels: Record<string, string> = {
+  success: "成功",
+  empty: "空结果",
+  failure: "失败",
+  timeout: "超时",
+  skipped: "跳过"
+};
+function attemptStatusLabel(status: string) {
+  return attemptStatusLabels[status] ?? status;
+}
 const providers = ref<Provider[]>([]);
 const loading = ref(false);
 const rawMode = ref(false);
@@ -68,13 +96,13 @@ async function loadProviders() {
       await request<{ providers: Provider[] }>("/api/admin/v1/providers")
     ).providers.filter((provider) => provider.adapter_available);
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "Unable to load providers");
+    ElMessage.error(error instanceof Error ? error.message : "渠道加载失败");
   }
 }
 async function search() {
   if (!form.query.trim()) return;
   if (form.strategy === "single" && form.providers.length !== 1) {
-    ElMessage.warning("Single strategy requires exactly one provider");
+    ElMessage.warning("“指定渠道”策略必须且只能选择一个渠道");
     return;
   }
   loading.value = true;
@@ -104,7 +132,7 @@ async function search() {
       })
     });
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "Search failed");
+    ElMessage.error(error instanceof Error ? error.message : "搜索失败");
   } finally {
     loading.value = false;
   }
@@ -116,34 +144,34 @@ onMounted(loadProviders);
   <section class="page-section">
     <div class="toolbar">
       <div>
-        <p class="eyebrow">Administrator debugging</p>
-        <h2>Search and provider comparison</h2>
+        <p class="eyebrow">管理员调试工具</p>
+        <h2>搜索与渠道对比</h2>
       </div>
-      <el-switch v-model="rawMode" active-text="Show internal attempt data" />
+      <el-switch v-model="rawMode" active-text="显示内部调用数据" />
     </div>
     <article class="panel">
       <el-form label-position="top">
         <div class="form-grid">
-          <el-form-item label="Query" class="wide"
+          <el-form-item label="查询词" class="wide"
             ><el-input v-model="form.query" size="large" @keyup.enter="search"
           /></el-form-item>
-          <el-form-item label="Intent"
+          <el-form-item label="搜索意图"
             ><el-select v-model="form.intent"
               ><el-option
-                v-for="value in ['general', 'news', 'technical', 'academic']"
+                v-for="[value, label] in intentOptions"
                 :key="value"
-                :label="value"
+                :label="label"
                 :value="value" /></el-select
           ></el-form-item>
-          <el-form-item label="Strategy"
+          <el-form-item label="搜索策略"
             ><el-select v-model="form.strategy"
               ><el-option
-                v-for="value in ['auto', 'fallback', 'parallel', 'single']"
+                v-for="[value, label] in strategyOptions"
                 :key="value"
-                :label="value"
+                :label="label"
                 :value="value" /></el-select
           ></el-form-item>
-          <el-form-item label="Providers"
+          <el-form-item label="渠道"
             ><el-select v-model="form.providers" multiple collapse-tags style="width: 100%"
               ><el-option
                 v-for="provider in providers"
@@ -151,31 +179,31 @@ onMounted(loadProviders);
                 :label="provider.name"
                 :value="provider.code" /></el-select
           ></el-form-item>
-          <el-form-item label="Language"><el-input v-model="form.language" /></el-form-item>
-          <el-form-item label="Region"><el-input v-model="form.region" /></el-form-item>
-          <el-form-item label="Freshness"
+          <el-form-item label="语言"><el-input v-model="form.language" /></el-form-item>
+          <el-form-item label="地区"><el-input v-model="form.region" /></el-form-item>
+          <el-form-item label="时间范围"
             ><el-select v-model="form.freshness" clearable
               ><el-option
-                v-for="value in ['day', 'week', 'month', 'year']"
+                v-for="[value, label] in freshnessOptions"
                 :key="value"
-                :label="value"
+                :label="label"
                 :value="value" /></el-select
           ></el-form-item>
-          <el-form-item label="Max results"
+          <el-form-item label="最大结果数"
             ><el-input-number v-model="form.maxResults" :min="1" :max="50"
           /></el-form-item>
-          <el-form-item label="Minimum results"
+          <el-form-item label="最低结果数"
             ><el-input-number v-model="form.minResults" :min="0" :max="50"
           /></el-form-item>
-          <el-form-item label="Include domains"
+          <el-form-item label="包含域名"
             ><el-input v-model="form.includeDomains" placeholder="example.com, docs.example.com"
           /></el-form-item>
-          <el-form-item label="Exclude domains"
+          <el-form-item label="排除域名"
             ><el-input v-model="form.excludeDomains" placeholder="spam.example"
           /></el-form-item>
         </div>
         <el-button type="primary" size="large" :loading="loading" @click="search"
-          >Run search</el-button
+          >开始搜索</el-button
         >
       </el-form>
     </article>
@@ -183,50 +211,54 @@ onMounted(loadProviders);
     <template v-if="response">
       <div class="metric-grid">
         <article class="metric">
-          <span class="metric-label">Results</span
+          <span class="metric-label">结果数</span
           ><strong class="metric-value">{{ response.results.length }}</strong>
         </article>
         <article class="metric">
-          <span class="metric-label">Latency</span
+          <span class="metric-label">延迟</span
           ><strong class="metric-value">{{ response.latencyMs }} ms</strong>
         </article>
         <article class="metric">
-          <span class="metric-label">Fallback / providers</span
+          <span class="metric-label">使用渠道数</span
           ><strong class="metric-value">{{ response.providersUsed.length }}</strong>
         </article>
         <article class="metric">
-          <span class="metric-label">Deduplicated</span
+          <span class="metric-label">去重数量</span>
           ><strong class="metric-value">{{ response.deduplicatedCount }}</strong>
         </article>
       </div>
       <article class="panel" v-if="rawMode">
         <div class="panel-head">
-          <h3>Provider attempts</h3>
+          <h3>渠道调用记录</h3>
           <span class="mono">{{ response.request_id }}</span>
         </div>
         <el-table :data="response.attempts" size="small">
-          <el-table-column prop="provider" label="Provider" />
-          <el-table-column prop="status" label="Status" />
-          <el-table-column prop="latencyMs" label="Latency" />
-          <el-table-column prop="rawResultCount" label="Raw" />
-          <el-table-column prop="validUrlCount" label="Valid" />
-          <el-table-column prop="fallbackReason" label="Fallback reason" />
-          <el-table-column label="Error"
+          <el-table-column prop="provider" label="渠道" />
+          <el-table-column label="状态"
+            ><template #default="{ row }">{{
+              attemptStatusLabel(row.status)
+            }}</template></el-table-column
+          >
+          <el-table-column prop="latencyMs" label="延迟" />
+          <el-table-column prop="rawResultCount" label="原始结果" />
+          <el-table-column prop="validUrlCount" label="有效结果" />
+          <el-table-column prop="fallbackReason" label="回退原因" />
+          <el-table-column label="错误"
             ><template #default="{ row }">{{ row.error?.code ?? "—" }}</template></el-table-column
           >
-          <el-table-column prop="credentialId" label="Credential ID" show-overflow-tooltip />
+          <el-table-column prop="credentialId" label="Key 内部 ID" show-overflow-tooltip />
         </el-table>
       </article>
       <article class="panel">
         <div class="panel-head">
-          <h3>Unified results</h3>
-          <span>{{ response.cacheHit ? "Cache hit" : "Fresh search" }}</span>
+          <h3>统一搜索结果</h3>
+          <span>{{ response.cacheHit ? "命中缓存" : "实时搜索" }}</span>
         </div>
         <div v-if="response.results.length">
           <div v-for="result in response.results" :key="result.url" class="result-card">
             <a :href="result.url" target="_blank" rel="noopener noreferrer">{{ result.title }}</a>
             <div class="mono" style="margin-top: 5px; color: #6b7883">
-              {{ result.domain }} · rank score {{ result.normalizedScore?.toFixed(4) }}
+              {{ result.domain }} · 排名得分 {{ result.normalizedScore?.toFixed(4) }}
             </div>
             <p>{{ result.snippet }}</p>
             <div class="source-tags">
@@ -239,7 +271,7 @@ onMounted(loadProviders);
             </div>
           </div>
         </div>
-        <div v-else class="empty">No unified results.</div>
+        <div v-else class="empty">没有统一搜索结果。</div>
       </article>
     </template>
   </section>
