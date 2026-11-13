@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { useRoute, useRouter } from "vue-router";
 import { request } from "@/api";
 import { t } from "@/i18n";
 
@@ -36,6 +37,8 @@ interface Credential {
   monthly_used: number;
   inflight: number;
 }
+const route = useRoute();
+const router = useRouter();
 const providers = ref<Provider[]>([]);
 const credentials = ref<Credential[]>([]);
 const selectedProvider = ref("");
@@ -80,9 +83,20 @@ const form = reactive({
 
 async function loadProviders() {
   providers.value = (await request<{ providers: Provider[] }>("/api/admin/v1/providers")).providers;
-  if (!selectedProvider.value && providers.value[0])
+  const requestedProvider =
+    typeof route.query.provider === "string" ? route.query.provider : undefined;
+  if (
+    requestedProvider &&
+    providers.value.some((provider) => provider.instanceId === requestedProvider)
+  )
+    selectedProvider.value = requestedProvider;
+  else if (!selectedProvider.value && providers.value[0])
     selectedProvider.value = providers.value[0].instanceId;
   await loadCredentials();
+  if (route.query.addKey === "1" && selectedProvider.value) {
+    openCreate();
+    await router.replace({ name: "credentials", query: { provider: selectedProvider.value } });
+  }
 }
 async function loadCredentials() {
   if (!selectedProvider.value) return;

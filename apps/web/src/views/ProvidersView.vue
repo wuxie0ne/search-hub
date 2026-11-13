@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { useRouter } from "vue-router";
 import { request } from "@/api";
 import { t } from "@/i18n";
 
@@ -23,6 +24,7 @@ interface Provider {
   adapter_available: boolean;
   max_results: number;
 }
+const router = useRouter();
 const providers = ref<Provider[]>([]);
 const loading = ref(false);
 const testing = ref<string | null>(null);
@@ -102,6 +104,12 @@ async function load() {
   } finally {
     loading.value = false;
   }
+}
+function openCredentialCreate(provider: Provider) {
+  void router.push({
+    name: "credentials",
+    query: { provider: provider.instanceId, addKey: "1" }
+  });
 }
 function openEdit(provider: Provider) {
   editing.value = provider;
@@ -249,9 +257,15 @@ onMounted(load);
             </div></template
           ></el-table-column
         >
-        <el-table-column :label="t('操作')" width="185" fixed="right"
+        <el-table-column :label="t('操作')" width="245" fixed="right"
           ><template #default="{ row }"
             ><el-button link type="primary" @click="openEdit(row)">{{ t("配置") }}</el-button
+            ><el-button
+              v-if="row.credential_mode !== 'anonymous_only'"
+              link
+              type="primary"
+              @click="openCredentialCreate(row)"
+              >{{ t("添加 Key") }}</el-button
             ><el-button
               link
               :loading="testing === row.code"
