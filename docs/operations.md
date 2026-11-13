@@ -14,7 +14,7 @@ The server rejects data/query fragments and private provider endpoints. It also 
 
 ## Daily verification
 
-- Confirm `/health/ready` reports SQLite and Redis as `ok`.
+- Confirm `/health/ready` reports SQLite as `ok`.
 - Review success rate, non-empty rate, valid URL rate, P95 latency, and failures.
 - Inspect cooling and exhausted credentials before assuming a provider outage.
 - Use a provider test only after checking passive metrics. Provider tests consume real quota.
@@ -23,7 +23,7 @@ The server rejects data/query fragments and private provider endpoints. It also 
 
 ## Backups
 
-Create a consistent SQLite backup and Redis snapshot while SearchHub is running:
+Create a consistent SQLite backup while SearchHub is running:
 
 ```bash
 mise exec -- sh scripts/backup.sh ./backups
@@ -58,22 +58,22 @@ The default runbook retains request details for `SEARCH_LOG_RETENTION_DAYS=7` an
 
 ## Deployment scope
 
-The supported topology is one SearchHub application process, one SQLite file, and one Redis service on the same Docker host. Redis holds rate limits, concurrency leases, Key Pool cursors, circuits, and search cache. HTTP MCP sessions are process-local. SQLite must stay on a local filesystem; network filesystems can corrupt locking and WAL behavior.
+The supported topology is one SearchHub application container and one SQLite file. RPM counters, concurrency leases, weighted cursors, circuits, and TTL caches are process-local, so run one application instance. HTTP MCP sessions are also process-local. SQLite must stay on a local filesystem; network filesystems can corrupt locking and WAL behavior.
 
 ## Metrics
 
 Set `METRICS_ENABLED=true` and a high-entropy `METRICS_TOKEN` to expose Prometheus text metrics at `/metrics`. The endpoint reports 24-hour search status counts, 30-day provider attempts/successes/failures, and credential states. Keep it on the private network or require a Bearer token in addition to transport access controls.
 
-## Recovery from Redis loss
+## Restart and recovery
 
-Configuration, credentials, logs, and daily aggregates remain in SQLite. Active leases and fixed-window rate counters disappear, so Redis loss creates a short coordination gap. Pause search traffic, restore Redis or its AOF, verify readiness, then resume. Provider concurrency may need a conservative restart period because previously active requests are no longer represented.
+Configuration, credentials, logs, and daily aggregates survive a restart in SQLite. Active leases, process-local rate windows, rotation cursors, circuit state, and cache entries are reset. This is expected for the single-instance architecture. Restore a verified SQLite backup if the database is lost or corrupted.
 
 ## Upgrade procedure
 
-1. Back up SQLite, Redis, `.env`, and the current image digest.
+1. Back up SQLite, `.env`, and the current image digest.
 2. Review migrations and changelog entries.
 3. Build or pull the new image and run migrations in the single startup container.
 4. Verify readiness and a mock or low-cost provider query according to credentials available.
 5. Roll back by restoring the database backup if a migration is destructive; do not manually edit applied migration rows.
 
-SQLite runs with WAL, `foreign_keys=ON`, `synchronous=NORMAL`, a five-second busy timeout, and owner-only `0600` files. Startup migrations are applied in order inside SQLite transactions. Back up the complete database with the provided script rather than copying a live database file directly.
+SQLite runs with WAL, `foreign_keys=ON`, `synchronous=NORMAL`, a five-second busy timeout, and owner-only `0600` files. Back up the complete database with the provided script rather than copying a live database file directly.

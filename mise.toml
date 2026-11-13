@@ -15,13 +15,8 @@ run = "mise install && pnpm install --frozen-lockfile"
 description = "Generate a local .env with high-entropy development secrets"
 run = "node scripts/generate-env.mjs"
 
-[tasks."dev:services"]
-description = "Start local Redis (SQLite is embedded and file-backed)"
-run = "docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d redis"
-
 [tasks.dev]
 description = "Start the API, MCP server, and web development servers"
-depends = ["dev:services"]
 run = "pnpm dev"
 
 [tasks.test]

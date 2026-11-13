@@ -11,8 +11,7 @@
     "build": "tsc"
   },
   "dependencies": {
-    "@searchhub/provider-contract": "workspace:*",
-    "ioredis": "6.0.0"
+    "@searchhub/provider-contract": "workspace:*"
   },
   "devDependencies": {
     "typescript": "5.9.3"

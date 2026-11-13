@@ -13,29 +13,29 @@ flowchart LR
   Router --> Runtime[Provider Runtime]
   Runtime --> KeyPool
   Runtime --> Adapter
-  KeyPool --> Redis[(Redis)]
+  KeyPool --> State[(Process-local Key Pool state)]
   KeyPool --> DB
   Router --> Normalize[Normalizer / RRF]
   App --> Logs[(Search + Audit Logs)]
-  App --> Cache[(Redis Cache)]
+  App --> Cache[(Process-local TTL cache)]
 ```
 
 - `provider-contract` defines request, response, capability, and error shapes.
 - `providers` owns protocol adapters and the catalog. Adapters never acquire credentials or coordinate fallback.
 - `keypool` owns credential selection, credential state effects, leases, and rate/concurrency reservation.
+- `runtime` owns process-local rate limits, TTL caches, and provider circuits.
 - `router` owns capability matching, strategy selection, provider timeouts, circuit policy, fallback thresholds, and cache semantics.
 - `normalizer` and `ranking` accept unified provider output and never inspect vendor response payloads.
 - `search-application` is the only boundary used by REST and MCP. It records one request and all provider attempts.
-- `database` stores durable configuration, credentials, logs, quota snapshots, daily aggregates, sessions, and audit events in a local SQLite file with WAL and foreign keys enabled.
-- `redis` stores transient coordination state. A Redis reset may affect active rate windows and leases but does not delete the durable source of truth.
+- `database` stores durable configuration, credentials, request history, quota snapshots, daily aggregates, sessions, and audit events in a local SQLite file with WAL and foreign keys enabled.
 
 ## Search request lifecycle
 
 1. An API/MCP Bearer token is hashed and validated against `api_tokens`.
-2. Token scope, provider allowlist, RPM, daily, and monthly limits are enforced.
+2. Token scope, provider allowlist, RPM, daily, and monthly limits are enforced in process.
 3. The router filters installed adapters by enabled state, capability, explicit filters, requested/allowed providers, and circuit state.
 4. Cache lookup uses query, strategy, provider set, intent, language, region, freshness, domain filters, result limits, minimum results, and credential access mode.
-5. The selected route acquires a credential from the Key Pool. An atomic Redis script enforces RPM, concurrency, local quotas, and a TTL lease.
+5. The selected route acquires a credential from the Key Pool. The process-local coordinator enforces RPM, concurrency, local quotas, and TTL leases.
 6. Only the protocol adapter executes upstream HTTP. Credentials are decrypted immediately before use and never returned.
 7. Every provider response is normalized, invalid URLs are removed, and parallel batches are deduplicated and merged with RRF (`k=60`).
 8. Durable request and attempt records are written, including internal credential IDs but never secrets.
@@ -50,8 +50,10 @@ flowchart LR
 - Empty result: successful API operation, but fallback is allowed when it misses `min_results`.
 - Unsupported explicit filtering: fail the request when no compatible provider exists. Filters are never silently removed.
 
-## Persistence and scaling
+## Persistence and deployment scope
 
-SQLite is the durable source for configuration and history. It runs in WAL mode with foreign keys enabled and a bounded busy timeout, so reads continue during writes and concurrent local work waits instead of failing immediately. A consistent backup is produced through SQLite's online backup API.
+SQLite is the durable source for configuration and history. It runs in WAL mode with foreign keys enabled and a bounded busy timeout. A consistent backup is produced through SQLite's online backup API.
 
-The current Compose topology intentionally targets one SearchHub process and one local Redis. Redis still coordinates rate limits, leases, cache, and circuits for correctness if the process model is expanded, while SQLite keeps deployment simple. Do not place the SQLite file on NFS or another network filesystem. MCP HTTP sessions are process-local, so the supported deployment is a single application instance.
+RPM counters, concurrency leases, weighted cursors, circuits, and TTL caches are intentionally process-local. This keeps deployment to one container and is sufficient for the current single-instance use case. A process restart clears those transient values; persistent credential status and historical totals remain in SQLite. MCP HTTP sessions are also process-local.
+
+Run exactly one SearchHub application process against a database file. Do not place SQLite on NFS or another network filesystem. Multi-instance horizontal scaling would require a separate coordination layer, but that is outside the current architecture.

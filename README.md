@@ -1,6 +1,6 @@
 # SearchHub
 
-SearchHub is a self-hosted search gateway and MCP server. It gives agents one search interface while the server manages provider adapters, encrypted credentials, distributed Key Pool coordination, routing, cache, quality metrics, and an operations console.
+SearchHub is a self-hosted search gateway and MCP server. It gives agents one search interface while the server manages provider adapters, encrypted credentials, process-local Key Pool coordination, routing, cache, quality metrics, and an operations console.
 
 ## Current implementation
 
@@ -10,7 +10,7 @@ SearchHub is a self-hosted search gateway and MCP server. It gives agents one se
 - Six MCP tools, six prompts, four static resources, and a provider-capability resource template.
 - A 26-provider catalog with adapters for all target channels. REST and hosted MCP protocol paths have deterministic request/response fixtures; every channel starts as `simulated` until an operator completes real-key verification.
 - SQLite schema with WAL, foreign keys, bounded lock waits, and forward-only startup migrations.
-- Redis-coordinated RPM, concurrency, leases, cooldown, circuit breaker, search cache, and rate limits.
+- Process-local RPM, concurrency, leases, cooldown, circuit breaker, search cache, and rate limits for a single-instance deployment.
 - AES-256-GCM provider credential storage, Argon2id administrator passwords, hashed Agent tokens, CSRF checks, login lockout, and audit logging.
 - Auto, Fallback, Parallel, and Single routing with capability matching, explicit-filter errors, URL normalization, deduplication, and RRF ranking.
 - Vue 3 operations console for providers, credentials, search comparison, monitoring, tokens, history, settings, and audit logs.
@@ -24,7 +24,6 @@ Adapters without mock tests are explicitly `planned`. Mock-tested adapters are `
 mise install
 mise run env:init
 pnpm install --frozen-lockfile
-mise run dev:services
 pnpm --filter @searchhub/web build
 mise exec -- pnpm --filter @searchhub/server start
 ```
@@ -61,7 +60,7 @@ curl -H "Authorization: Bearer $SEARCHHUB_TOKEN" \
   http://localhost:8080/api/v1/search
 ```
 
-MCP endpoint: `http://localhost:8080/mcp` (use HTTPS outside localhost). Durable state lives in the bind-mounted SQLite file `data/searchhub.db`; only Redis and the SearchHub application run as Compose services.
+MCP endpoint: `http://localhost:8080/mcp` (use HTTPS outside localhost). Durable state lives in the bind-mounted SQLite file `data/searchhub.db`; the production Compose stack runs the SearchHub application as its only service.
 
 ## Repository layout
 
@@ -81,7 +80,7 @@ See [architecture](docs/architecture.md), [development plan](docs/development-pl
 
 ```bash
 mise exec -- pnpm -r typecheck
-TEST_REDIS_URL=redis://127.0.0.1:6379 pnpm test:unit
+pnpm test:unit
 pnpm --filter @searchhub/web build
 ```
 

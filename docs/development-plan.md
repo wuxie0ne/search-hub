@@ -6,7 +6,7 @@ This plan turns the product specification into independently testable deliveries
 
 - `mise` pins the Node.js and pnpm toolchain. Run `mise install`, then `pnpm install --frozen-lockfile`.
 - Work is organized in small GitHub branches and pull requests. Each pull request covers one architectural boundary and includes tests, documentation, and its migration or deployment impact.
-- SQLite is embedded in the application and tests use temporary databases. Redis runs through Docker Compose for search integration tests and runtime coordination.
+- SQLite is embedded in the application and tests use temporary databases. RPM, leases, circuits, rate limits, and caches use an in-process runtime coordinator; the supported topology is one application instance.
 - Adapter status is evidence based: `implemented` means code and mock tests pass, `simulated` means fixtures validate the contract, and `live_verified` requires a recorded real-key verification. A health check alone never promotes an adapter to live verified.
 - No secret, full API key, generated Agent token, or production response body is committed. Tests and examples use obvious fake values.
 
@@ -16,7 +16,7 @@ This plan turns the product specification into independently testable deliveries
 | ----- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | 0     | Monorepo, toolchain, configuration, Compose, database baseline, health checks   | Clean typecheck, tests, build, and Compose health checks pass                       | Complete                                                           |
 | 1     | Provider contract, registry, 26-entry catalog, normalizer, errors, all adapters | Mock fixtures pass for all 26 catalog entries                                       | Complete at simulated level                                        |
-| 2     | Encrypted credentials and Redis-coordinated Key Pool                            | Multi-instance RPM/concurrency, TTL lease, and state tests pass                     | Complete                                                           |
+| 2     | Encrypted credentials and process-local Key Pool                                | Shared-instance RPM/concurrency, TTL lease, quota, and state tests pass             | Complete for single-process deployment                             |
 | 3     | Auto/Fallback/Parallel/Single router, circuit breaker, cache, RRF               | Failure, empty, filter, timeout, and dedup tests pass                               | Complete                                                           |
 | 4     | Admin API and Vue operations console                                            | Provider, credential, token, search, monitoring, and audit workflows use API calls  | Complete                                                           |
 | 5     | MCP tools, prompts, resources, and Agent instructions                           | Official SDK tests pass for HTTP and stdio                                          | Complete at SDK level; external clients need operator verification |
@@ -27,7 +27,7 @@ This plan turns the product specification into independently testable deliveries
 
 1. Stabilize `@searchhub/provider-contract`: metadata, capabilities, request/response shapes, errors, and adapter interfaces.
 2. Implement pure normalization/ranking and deterministic adapter tests before adding network orchestration.
-3. Put credential acquisition behind `CredentialStore` and `RedisCoordinator`; adapters receive only an opaque secret in `ProviderContext`.
+3. Put credential acquisition behind `CredentialStore` and `KeyPoolCoordinator`; adapters receive only an opaque secret in `ProviderContext`.
 4. Route through `SearchApplication`. REST and MCP call the same application service and record the same request/attempt model.
 5. Expose admin operations only through authenticated admin APIs. The frontend has no database or provider access.
 6. Add Agent interfaces only after search semantics and authorization are stable.
@@ -35,7 +35,7 @@ This plan turns the product specification into independently testable deliveries
 ## Parallel work boundaries
 
 - Provider work owns `packages/providers` and its fixtures.
-- Key Pool work owns `packages/keypool`, `packages/redis`, and credential cryptography.
+- Key Pool work owns `packages/keypool`, `packages/runtime`, and credential cryptography.
 - Search semantics own `packages/normalizer`, `packages/ranking`, `packages/router`, `packages/quota`, and `packages/metrics`.
 - Operations UI owns `apps/web` and consumes documented admin REST contracts.
 - Backend integration owns `apps/server`, `packages/database`, `packages/auth`, and `packages/mcp` after shared contracts exist.

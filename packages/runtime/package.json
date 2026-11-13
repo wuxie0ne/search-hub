@@ -1,5 +1,5 @@
 {
-  "name": "@searchhub/redis",
+  "name": "@searchhub/runtime",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -9,10 +9,6 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc"
-  },
-  "dependencies": {
-    "@searchhub/router": "workspace:*",
-    "ioredis": "6.0.0"
   },
   "devDependencies": {
     "typescript": "5.9.3"

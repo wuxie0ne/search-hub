@@ -10,8 +10,6 @@ import {
   runSqlMigrations,
   type DatabaseHandle
 } from "../packages/database/src/index.js";
-import { createRedis } from "../packages/redis/src/index.js";
-
 import { createApp } from "../apps/server/src/app.js";
 import { syncCatalog } from "../apps/server/src/bootstrap.js";
 import { loadConfig } from "../apps/server/src/config.js";
@@ -19,12 +17,9 @@ import { createLogger } from "../apps/server/src/logger.js";
 import { createServices } from "../apps/server/src/services.js";
 
 const databasePath = process.env.TEST_DATABASE_PATH ?? ":memory:";
-const redisUrl = process.env.TEST_REDIS_URL;
-const suite = redisUrl ? describe : describe.skip;
 
-suite("HTTP application integration", () => {
+describe("HTTP application integration", () => {
   let database: DatabaseHandle;
-  let redis: ReturnType<typeof createRedis>;
   let app: ReturnType<typeof createApp>;
   const username = `test-admin-${randomUUID()}`;
   const password = "IntegrationPassword123";
@@ -36,7 +31,6 @@ suite("HTTP application integration", () => {
       ...process.env,
       APP_ENV: "test",
       DATABASE_PATH: databasePath,
-      REDIS_URL: redisUrl!,
       ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
       SESSION_SECRET: "test-session-secret-that-is-at-least-32-characters",
       TRUSTED_ORIGINS: "http://localhost:5173,http://localhost:8080",
@@ -44,22 +38,20 @@ suite("HTTP application integration", () => {
       WEB_ROOT: "apps/web/dist"
     });
     database = createDatabase(databasePath);
-    redis = createRedis(redisUrl!);
     await runSqlMigrations(database, "migrations");
     await syncCatalog(database.db);
     await database.db
       .insert(adminUsers)
       .values({ username, passwordHash: await hashPassword(password) });
     const logger = createLogger(config);
-    const services = await createServices(config, database.db, redis, logger);
-    app = createApp({ config, database, redis, logger, services });
+    const services = await createServices(config, database.db, logger);
+    app = createApp({ config, database, logger, services });
   });
 
   afterAll(async () => {
     if (integrationTokenId)
       await database.db.delete(apiTokens).where(eq(apiTokens.id, integrationTokenId));
     await database.db.delete(adminUsers).where(eq(adminUsers.username, username));
-    await redis.quit();
     await database.close();
   });
 

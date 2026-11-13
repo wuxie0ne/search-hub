@@ -3,8 +3,7 @@ import type { Context, MiddlewareHandler } from "hono";
 
 import { hashToken, readBearerToken, type ApiScope } from "@searchhub/auth";
 import { apiTokens, type Database } from "@searchhub/database";
-import { RedisRateLimiter } from "@searchhub/redis";
-import type { Redis } from "ioredis";
+import type { RateLimiter } from "@searchhub/runtime";
 
 import type { AppEnvironment } from "./app.js";
 
@@ -16,10 +15,10 @@ export interface ApiTokenPrincipal {
 
 export class ApiTokenAuthService {
   readonly #database: Database;
-  readonly #rateLimiter: RedisRateLimiter;
-  constructor(database: Database, redis: Redis) {
+  readonly #rateLimiter: RateLimiter;
+  constructor(database: Database, rateLimiter: RateLimiter) {
     this.#database = database;
-    this.#rateLimiter = new RedisRateLimiter(redis);
+    this.#rateLimiter = rateLimiter;
   }
 
   requireScope(scope: ApiScope): MiddlewareHandler<AppEnvironment> {

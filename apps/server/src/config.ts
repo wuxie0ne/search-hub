@@ -22,7 +22,6 @@ const ConfigSchema = z.object({
   HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(8080),
   PUBLIC_ORIGIN: z.url().default("http://localhost:8080"),
   DATABASE_PATH: z.string().trim().min(1),
-  REDIS_URL: z.url(),
   ENCRYPTION_KEY: z.string().min(1),
   ENCRYPTION_KEY_VERSION: z.coerce.number().int().positive().default(1),
   ENCRYPTION_KEYRING: z.string().optional(),

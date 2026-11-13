@@ -1,12 +1,11 @@
-import type { Redis } from "ioredis";
 import type { Logger } from "pino";
 
 import type { Database } from "@searchhub/database";
 import { settings } from "@searchhub/database";
-import { KeyPoolService, RedisKeyPoolCoordinator } from "@searchhub/keypool";
+import { KeyPoolService, MemoryKeyPoolCoordinator } from "@searchhub/keypool";
 import { createProviderRegistry } from "@searchhub/providers";
-import { RedisCircuitCoordinator, RedisSearchCache } from "@searchhub/redis";
-import { SearchRouter } from "@searchhub/router";
+import { MemoryRateLimiter, MemoryTtlCache } from "@searchhub/runtime";
+import { MemoryCircuitCoordinator, MemorySearchCache, SearchRouter } from "@searchhub/router";
 
 import type { AppConfig } from "./config.js";
 import {
@@ -21,7 +20,8 @@ import { SearchApplication } from "./search-application.js";
 export interface ApplicationServices {
   readonly config: AppConfig;
   readonly database: Database;
-  readonly redis: Redis;
+  readonly rateLimiter: MemoryRateLimiter;
+  readonly keyPoolCoordinator: MemoryKeyPoolCoordinator;
   readonly logger: Logger;
   readonly registry: ReturnType<typeof createProviderRegistry>;
   readonly credentialRepository: DatabaseCredentialRepository;
@@ -37,26 +37,34 @@ export interface ApplicationServices {
 export async function createServices(
   config: AppConfig,
   database: Database,
-  redis: Redis,
   logger: Logger
 ): Promise<ApplicationServices> {
   const registry = createProviderRegistry();
   const credentialRepository = new DatabaseCredentialRepository(database, createSecretBox(config));
-  const keyPool = new KeyPoolService(credentialRepository, new RedisKeyPoolCoordinator(redis));
+  const keyPoolCoordinator = new MemoryKeyPoolCoordinator();
+  const keyPool = new KeyPoolService(credentialRepository, keyPoolCoordinator);
+  const rateLimiter = new MemoryRateLimiter();
+  const fetchCache = new MemoryTtlCache();
   const runtimeRepository = new ProviderRuntimeRepository(database);
   let runtimes = await runtimeRepository.list();
   const buildRoutes = () => buildProviderRoutes(runtimes, { registry, keyPool });
   const routes = await buildRoutes();
   const router = new SearchRouter({
     routes,
-    circuit: new RedisCircuitCoordinator(redis),
-    ...(config.SEARCH_CACHE_ENABLED ? { cache: new RedisSearchCache(redis) } : {}),
+    circuit: new MemoryCircuitCoordinator(),
+    ...(config.SEARCH_CACHE_ENABLED ? { cache: new MemorySearchCache() } : {}),
     autoMaxProviders: 2,
     parallelMaxProviders: 2,
     providerMaxAttempts: 1,
     searchTimeoutMs: config.SEARCH_TIMEOUT_MS
   });
-  const searchApplication = new SearchApplication({ router, database, redis, config, runtimes });
+  const searchApplication = new SearchApplication({
+    router,
+    database,
+    fetchCache,
+    config,
+    runtimes
+  });
   const reloadProviderConfiguration = async () => {
     runtimes = await runtimeRepository.list();
     router.updateRoutes(await buildRoutes());
@@ -84,7 +92,8 @@ export async function createServices(
   return {
     config,
     database,
-    redis,
+    rateLimiter,
+    keyPoolCoordinator,
     logger,
     registry,
     credentialRepository,

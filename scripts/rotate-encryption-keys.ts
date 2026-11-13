@@ -1,6 +1,4 @@
 import { eq } from "drizzle-orm";
-import { Redis } from "ioredis";
-
 import {
   createDatabase,
   providerCredentials,
@@ -12,11 +10,9 @@ import { createSecretBox } from "../apps/server/src/repositories.js";
 loadLocalEnvironment();
 const config = loadConfig();
 const database = createDatabase(config.DATABASE_PATH);
-const redis = new Redis(config.REDIS_URL, { maxRetriesPerRequest: 1 });
 
 try {
   await runSqlMigrations(database, config.MIGRATIONS_PATH);
-  await redis.ping();
   const secretBox = createSecretBox(config);
   const rows = await database.db
     .select({
@@ -46,6 +42,5 @@ try {
     JSON.stringify({ scanned: rows.length, rotated, currentVersion: secretBox.currentVersion })
   );
 } finally {
-  await redis.quit().catch(() => undefined);
   await database.close();
 }

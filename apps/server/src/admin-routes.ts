@@ -368,18 +368,9 @@ export function createAdminRoutes(
       .where(eq(providerCredentials.providerInstanceId, context.req.param("id")))
       .orderBy(asc(providerCredentials.alias));
     const now = new Date();
-    const minute = Math.floor(now.getTime() / 60_000);
-    const day = now.toISOString().slice(0, 10);
-    const month = now.toISOString().slice(0, 7);
     const credentials = await Promise.all(
       rows.map(async (row) => {
-        const base = `searchhub:key:${row.id}`;
-        const [rpm, daily, monthly, inflight] = await Promise.all([
-          services.redis.get(`${base}:rpm:${minute}`),
-          services.redis.get(`${base}:quota:daily:${day}`),
-          services.redis.get(`${base}:quota:monthly:${month}`),
-          services.redis.zcount(`${base}:inflight`, now.getTime(), "+inf")
-        ]);
+        const usage = services.keyPoolCoordinator.usageFor(row.id, now);
         return {
           id: row.id,
           provider_instance_id: row.providerInstanceId,
@@ -401,10 +392,10 @@ export function createAdminRoutes(
           last_error: row.lastError,
           cooldown_until: row.cooldownUntil,
           quota_reset_at: row.quotaResetAt,
-          rpm_used: Number(rpm ?? 0),
-          daily_used: Number(daily ?? 0),
-          monthly_used: Number(monthly ?? 0),
-          inflight
+          rpm_used: usage.rpmUsed,
+          daily_used: usage.dailyUsed,
+          monthly_used: usage.monthlyUsed,
+          inflight: usage.inflight
         };
       })
     );
@@ -579,7 +570,7 @@ export function createAdminRoutes(
       .returning({ id: providerCredentials.id });
     if (!row)
       return context.json({ error: { code: "not_found", message: "Credential not found" } }, 404);
-    await services.redis.del(`searchhub:key:${row.id}:cooldown`, `searchhub:key:${row.id}:status`);
+    services.keyPoolCoordinator.reset(row.id);
     await enqueueAudit(services, context, "credential.reset", "credential", row.id);
     return context.json({ ok: true });
   });

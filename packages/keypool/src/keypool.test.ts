@@ -181,6 +181,59 @@ describe("KeyPoolService", () => {
     expect(repository.status.get("a")).toBeUndefined();
   });
 
+  it("enforces daily and monthly quotas and exposes process-local usage", async () => {
+    const coordinator = new MemoryKeyPoolCoordinator();
+    const repository = new Repository([
+      candidate("a", { rpmLimit: 10, dailyQuota: 1, monthlyQuota: 1 })
+    ]);
+    const service = new KeyPoolService(repository, coordinator);
+    const now = new Date("2026-01-01T12:00:00Z");
+    const first = await service.acquire({
+      providerId: "provider",
+      strategy: "round_robin",
+      leaseId: "one",
+      now
+    });
+    expect(first).not.toBeNull();
+    expect(coordinator.usageFor("a", now)).toEqual({
+      rpmUsed: 1,
+      dailyUsed: 1,
+      monthlyUsed: 1,
+      inflight: 1
+    });
+    await first?.release();
+    await expect(
+      service.acquire({
+        providerId: "provider",
+        strategy: "round_robin",
+        leaseId: "two",
+        now
+      })
+    ).resolves.toBeNull();
+  });
+
+  it("refunds reserved quota when a secret cannot be loaded", async () => {
+    const coordinator = new MemoryKeyPoolCoordinator();
+    const repository = new Repository([candidate("a", { rpmLimit: 10, dailyQuota: 2 })]);
+    repository.getSecret = async () => {
+      throw new Error("decrypt failed");
+    };
+    const service = new KeyPoolService(repository, coordinator);
+    await expect(
+      service.acquire({
+        providerId: "provider",
+        strategy: "round_robin",
+        leaseId: "failed",
+        now: new Date("2026-01-01T12:00:00Z")
+      })
+    ).rejects.toThrow("decrypt failed");
+    expect(coordinator.usageFor("a", new Date("2026-01-01T12:00:00Z"))).toMatchObject({
+      dailyUsed: 0,
+      monthlyUsed: 0,
+      inflight: 0
+    });
+  });
+
   it("releases without allowing double release", async () => {
     const coordinator = new MemoryKeyPoolCoordinator();
     const release = vi.spyOn(coordinator, "release");

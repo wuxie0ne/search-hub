@@ -10,8 +10,7 @@ import {
   verifyPassword
 } from "@searchhub/auth";
 import { adminSessions, adminUsers, type Database } from "@searchhub/database";
-import { RedisRateLimiter } from "@searchhub/redis";
-import type { Redis } from "ioredis";
+import type { RateLimiter } from "@searchhub/runtime";
 
 import type { AppEnvironment } from "./app.js";
 import type { AppConfig } from "./config.js";
@@ -31,11 +30,11 @@ const SESSION_MS = 12 * 60 * 60 * 1_000;
 export class AdminAuthService {
   readonly #database: Database;
   readonly #config: AppConfig;
-  readonly #rateLimiter: RedisRateLimiter;
-  constructor(database: Database, redis: Redis, config: AppConfig) {
+  readonly #rateLimiter: RateLimiter;
+  constructor(database: Database, rateLimiter: RateLimiter, config: AppConfig) {
     this.#database = database;
     this.#config = config;
-    this.#rateLimiter = new RedisRateLimiter(redis);
+    this.#rateLimiter = rateLimiter;
   }
 
   async login(context: Context<AppEnvironment>): Promise<Response> {

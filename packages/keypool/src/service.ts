@@ -33,7 +33,7 @@ export class KeyPoolService {
     const now = options.now ?? new Date();
     const candidates = await this.#repository.listByProvider(options.providerId, now);
     if (candidates.length === 0) return null;
-    // Redis maintains the shared cursor; candidate ordering is deterministic for non-rotating policies.
+    // The process-local coordinator maintains the cursor; candidate ordering is deterministic for non-rotating policies.
     const ordered =
       options.strategy === "round_robin" || options.strategy === "weighted_round_robin"
         ? candidates

@@ -4,7 +4,6 @@ import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
-import type { Redis } from "ioredis";
 import type { Logger } from "pino";
 
 import type { DatabaseHandle } from "@searchhub/database";
@@ -21,7 +20,6 @@ import { renderPrometheusMetrics } from "./metrics-route.js";
 export interface AppDependencies {
   readonly config: AppConfig;
   readonly database: DatabaseHandle;
-  readonly redis: Redis;
   readonly logger: Logger;
   readonly services: ApplicationServices;
 }
@@ -38,10 +36,13 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnvironment> {
   const app = new Hono<AppEnvironment>();
   const adminAuth = new AdminAuthService(
     dependencies.database.db,
-    dependencies.redis,
+    dependencies.services.rateLimiter,
     dependencies.config
   );
-  const apiTokenAuth = new ApiTokenAuthService(dependencies.database.db, dependencies.redis);
+  const apiTokenAuth = new ApiTokenAuthService(
+    dependencies.database.db,
+    dependencies.services.rateLimiter
+  );
   const mcp = new HttpMcpSessionManager(dependencies.services.searchApplication, {
     allowedOrigins: dependencies.config.trustedOrigins,
     allowedHosts: [new URL(dependencies.config.PUBLIC_ORIGIN).host],
@@ -103,11 +104,6 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnvironment> {
       checks.database = "ok";
     } catch {
       checks.database = "error";
-    }
-    try {
-      checks.redis = (await dependencies.redis.ping()) === "PONG" ? "ok" : "error";
-    } catch {
-      checks.redis = "error";
     }
     const ready = Object.values(checks).every((value) => value === "ok");
     return context.json({ status: ready ? "ready" : "not_ready", checks }, ready ? 200 : 503);

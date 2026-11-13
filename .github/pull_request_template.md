@@ -12,7 +12,7 @@ Describe the concrete trigger and before/after behavior.
 ## Verification
 
 - [ ] `pnpm -r typecheck`
-- [ ] `TEST_REDIS_URL=redis://127.0.0.1:6379 pnpm test:unit`
+- [ ] `pnpm test:unit`
 - [ ] `pnpm --filter @searchhub/web build`
 - [ ] Real provider evidence is linked separately when promoting `live_verified`
 

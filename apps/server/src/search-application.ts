@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import type { Redis } from "ioredis";
 
 import { providerCredentials, providerDailyStats, type Database } from "@searchhub/database";
 import type { McpFetchOutput, McpProviderStatus, SearchHubApplication } from "@searchhub/mcp";
@@ -8,6 +7,7 @@ import { PROVIDER_CATALOG } from "@searchhub/providers";
 import { RouterError, SearchRouter, type RouterSearchResult } from "@searchhub/router";
 import { fetchPublicText } from "@searchhub/shared";
 import { and, eq, gte } from "drizzle-orm";
+import type { MemoryTtlCache } from "@searchhub/runtime";
 
 import type { AppConfig } from "./config.js";
 import type { RuntimeProvider } from "./repositories.js";
@@ -21,7 +21,7 @@ export interface SearchAccess {
 export class SearchApplication implements SearchHubApplication {
   readonly #router: SearchRouter;
   readonly #database: Database;
-  readonly #redis: Redis;
+  readonly #fetchCache: MemoryTtlCache;
   readonly #config: AppConfig;
   #runtimes: readonly RuntimeProvider[];
   #runtimeByCode: ReadonlyMap<string, RuntimeProvider>;
@@ -29,13 +29,13 @@ export class SearchApplication implements SearchHubApplication {
   constructor(options: {
     router: SearchRouter;
     database: Database;
-    redis: Redis;
+    fetchCache: MemoryTtlCache;
     config: AppConfig;
     runtimes: readonly RuntimeProvider[];
   }) {
     this.#router = options.router;
     this.#database = options.database;
-    this.#redis = options.redis;
+    this.#fetchCache = options.fetchCache;
     this.#config = options.config;
     this.#runtimes = options.runtimes;
     this.#runtimeByCode = new Map(options.runtimes.map((runtime) => [runtime.code, runtime]));
@@ -89,15 +89,9 @@ export class SearchApplication implements SearchHubApplication {
     _requestId: string,
     signal?: AbortSignal
   ): Promise<McpFetchOutput> {
-    const cacheKey = `searchhub:cache:fetch:${createHash("sha256").update(`${url}:${maxCharacters}`).digest("hex")}`;
-    const cached = await this.#redis.get(cacheKey);
-    if (cached) {
-      try {
-        return JSON.parse(cached) as McpFetchOutput;
-      } catch {
-        await this.#redis.del(cacheKey);
-      }
-    }
+    const cacheKey = `fetch:${createHash("sha256").update(`${url}:${maxCharacters}`).digest("hex")}`;
+    const cached = await this.#fetchCache.get<McpFetchOutput>(cacheKey);
+    if (cached) return cached;
     const page = await fetchPublicText(url, {
       maxCharacters,
       timeoutMs: this.#config.PROVIDER_TIMEOUT_MS,
@@ -111,7 +105,7 @@ export class SearchApplication implements SearchHubApplication {
       fetchedAt: page.fetchedAt,
       truncated: page.truncated
     };
-    await this.#redis.set(cacheKey, JSON.stringify(output), "EX", 3_600);
+    await this.#fetchCache.set(cacheKey, output, 3_600);
     return output;
   }
 

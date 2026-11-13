@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Added
 
-- Mise-pinned TypeScript monorepo, Vue operations console, SQLite migrations, and Redis-backed coordination.
+- Mise-pinned TypeScript monorepo, Vue operations console, SQLite migrations, and a single-container in-process runtime.
 - Twenty-six provider catalog entries and eight mock-tested REST adapters.
 - Unified Auto, Fallback, Parallel and Single routing with capability/filter checks, RRF, URL deduplication, caching, and metrics.
 - AES-256-GCM credentials, Argon2id admin sessions, hashed Agent tokens, CSRF, rate limits, audit logs, and SSRF-pinned HTTP.
