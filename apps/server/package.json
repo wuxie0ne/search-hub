@@ -1,0 +1,39 @@
+{
+  "name": "@searchhub/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "start:stdio": "tsx src/stdio.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.8",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@searchhub/auth": "workspace:*",
+    "@searchhub/database": "workspace:*",
+    "@searchhub/keypool": "workspace:*",
+    "@searchhub/mcp": "workspace:*",
+    "@searchhub/metrics": "workspace:*",
+    "@searchhub/normalizer": "workspace:*",
+    "@searchhub/prompts": "workspace:*",
+    "@searchhub/provider-contract": "workspace:*",
+    "@searchhub/providers": "workspace:*",
+    "@searchhub/redis": "workspace:*",
+    "@searchhub/router": "workspace:*",
+    "@searchhub/shared": "workspace:*",
+    "better-sqlite3": "13.1.1",
+    "drizzle-orm": "0.45.4",
+    "hono": "4.13.18",
+    "ioredis": "6.0.0",
+    "pino": "10.4.0",
+    "pino-pretty": "13.2.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

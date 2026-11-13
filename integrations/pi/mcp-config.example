@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "searchhub": {
+      "type": "http",
+      "url": "https://searchhub.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${SEARCHHUB_TOKEN}"
+      }
+    }
+  }
+}

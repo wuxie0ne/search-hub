@@ -1,0 +1,95 @@
+{
+  "anysearch": {
+    "code": 0,
+    "data": {
+      "results": [
+        { "title": "AnySearch", "url": "https://example.com/anysearch", "content": "snippet" }
+      ]
+    }
+  },
+  "kagi": {
+    "data": {
+      "search": [{ "title": "Kagi", "url": "https://example.com/kagi", "snippet": "snippet" }]
+    }
+  },
+  "keenable": {
+    "results": [
+      { "title": "Keenable", "url": "https://example.com/keenable", "snippet": "snippet" }
+    ]
+  },
+  "linkup": {
+    "results": [{ "name": "Linkup", "url": "https://example.com/linkup", "content": "snippet" }]
+  },
+  "moonshot": {
+    "search_results": [
+      { "title": "Moonshot", "url": "https://example.com/moonshot", "snippet": "snippet" }
+    ]
+  },
+  "moonshot-cn": {
+    "search_results": [
+      { "title": "Moonshot CN", "url": "https://example.com/moonshot-cn", "snippet": "snippet" }
+    ]
+  },
+  "ollama": {
+    "results": [{ "title": "Ollama", "url": "https://example.com/ollama", "content": "snippet" }]
+  },
+  "perplexity": {
+    "results": [
+      { "title": "Perplexity", "url": "https://example.com/perplexity", "snippet": "snippet" }
+    ]
+  },
+  "querit": {
+    "error_code": 200,
+    "results": {
+      "result": [{ "title": "Querit", "url": "https://example.com/querit", "snippet": "snippet" }]
+    }
+  },
+  "serpapi": {
+    "search_metadata": { "status": "Success" },
+    "organic_results": [
+      { "title": "SerpApi", "link": "https://example.com/serpapi", "snippet": "snippet" }
+    ]
+  },
+  "stepfun": {
+    "results": [{ "title": "StepFun", "url": "https://example.com/stepfun", "snippet": "snippet" }]
+  },
+  "firecrawl": {
+    "success": true,
+    "data": {
+      "web": [
+        { "title": "Firecrawl", "url": "https://example.com/firecrawl", "description": "snippet" }
+      ]
+    }
+  },
+  "you": {
+    "results": {
+      "web": [{ "title": "You.com", "url": "https://example.com/you", "description": "snippet" }],
+      "news": []
+    }
+  },
+  "brave": {
+    "web": {
+      "results": [
+        { "title": "Brave", "url": "https://example.com/brave", "description": "snippet" }
+      ]
+    }
+  },
+  "zai": {
+    "search_result": [{ "title": "Z.ai", "link": "https://example.com/zai", "content": "snippet" }]
+  },
+  "zai-coding": {
+    "results": [
+      { "title": "Z.ai Coding", "url": "https://example.com/zai-coding", "snippet": "snippet" }
+    ]
+  },
+  "zhipu-coding": {
+    "search_result": [
+      { "title": "Zhipu Coding", "url": "https://example.com/zhipu-coding", "snippet": "snippet" }
+    ]
+  },
+  "tinyfish": {
+    "results": [
+      { "title": "TinyFish", "url": "https://example.com/tinyfish", "snippet": "snippet" }
+    ]
+  }
+}

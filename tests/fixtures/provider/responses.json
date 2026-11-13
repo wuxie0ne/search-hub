@@ -1,0 +1,86 @@
+{
+  "bocha": {
+    "code": 200,
+    "data": {
+      "webPages": {
+        "value": [
+          {
+            "name": "Bocha result",
+            "url": "https://example.com/bocha",
+            "snippet": "Bocha snippet",
+            "datePublished": "2026-01-02T00:00:00Z"
+          }
+        ]
+      }
+    }
+  },
+  "jina": {
+    "code": 200,
+    "status": 20000,
+    "data": [
+      {
+        "title": "Jina result",
+        "url": "https://example.com/jina",
+        "description": "Jina snippet",
+        "publishedTime": "2026-01-02T00:00:00Z"
+      }
+    ]
+  },
+  "serper": {
+    "organic": [
+      {
+        "title": "Serper result",
+        "link": "https://example.com/serper",
+        "snippet": "Serper snippet",
+        "date": "Jan 2, 2026",
+        "position": 1
+      }
+    ]
+  },
+  "tavily": {
+    "results": [
+      {
+        "title": "Tavily result",
+        "url": "https://example.com/tavily",
+        "content": "Tavily snippet",
+        "raw_content": "Full content",
+        "score": 0.9
+      }
+    ]
+  },
+  "exa": {
+    "results": [
+      {
+        "title": "Exa result",
+        "url": "https://example.com/exa",
+        "text": "Exa snippet",
+        "publishedDate": "2026-01-02T00:00:00Z",
+        "score": 0.8
+      }
+    ]
+  },
+  "parallel": {
+    "results": [
+      {
+        "title": "Parallel result",
+        "url": "https://example.com/parallel",
+        "excerpts": ["Parallel snippet"]
+      }
+    ]
+  },
+  "metaso": {
+    "webpages": [
+      {
+        "title": "Metaso result",
+        "link": "https://example.com/metaso",
+        "snippet": "Metaso snippet"
+      }
+    ]
+  },
+  "zhipu": {
+    "code": 200,
+    "search_result": [
+      { "title": "Zhipu result", "link": "https://example.com/zhipu", "content": "Zhipu snippet" }
+    ]
+  }
+}

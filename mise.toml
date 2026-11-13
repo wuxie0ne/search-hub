@@ -1,3 +1,37 @@
 [tools]
-node = "24"
+node = "24.22.3"
+pnpm = "12.18.0"
 python = "3.14"
+
+[env]
+APP_ENV = "development"
+NODE_OPTIONS = "--enable-source-maps"
+
+[tasks.bootstrap]
+description = "Install pinned tools and workspace dependencies"
+run = "mise install && pnpm install --frozen-lockfile"
+
+[tasks."env:init"]
+description = "Generate a local .env with high-entropy development secrets"
+run = "node scripts/generate-env.mjs"
+
+[tasks."dev:services"]
+description = "Start local Redis (SQLite is embedded and file-backed)"
+run = "docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d redis"
+
+[tasks.dev]
+description = "Start the API, MCP server, and web development servers"
+depends = ["dev:services"]
+run = "pnpm dev"
+
+[tasks.test]
+description = "Run all unit and integration tests"
+run = "pnpm test"
+
+[tasks.check]
+description = "Run formatting, type checks, and tests"
+run = "pnpm check"
+
+[tasks."secrets:rotate"]
+description = "Re-encrypt provider credentials with ENCRYPTION_KEY_VERSION while the app is stopped"
+run = "tsx scripts/rotate-encryption-keys.ts"

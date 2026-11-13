@@ -1,0 +1,136 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+
+import { hashPassword } from "../packages/auth/src/index.js";
+import {
+  adminUsers,
+  apiTokens,
+  createDatabase,
+  runSqlMigrations,
+  type DatabaseHandle
+} from "../packages/database/src/index.js";
+import { createRedis } from "../packages/redis/src/index.js";
+
+import { createApp } from "../apps/server/src/app.js";
+import { syncCatalog } from "../apps/server/src/bootstrap.js";
+import { loadConfig } from "../apps/server/src/config.js";
+import { createLogger } from "../apps/server/src/logger.js";
+import { createServices } from "../apps/server/src/services.js";
+
+const databasePath = process.env.TEST_DATABASE_PATH ?? ":memory:";
+const redisUrl = process.env.TEST_REDIS_URL;
+const suite = redisUrl ? describe : describe.skip;
+
+suite("HTTP application integration", () => {
+  let database: DatabaseHandle;
+  let redis: ReturnType<typeof createRedis>;
+  let app: ReturnType<typeof createApp>;
+  const username = `test-admin-${randomUUID()}`;
+  const password = "IntegrationPassword123";
+  let integrationToken = "";
+  let integrationTokenId = "";
+
+  beforeAll(async () => {
+    const config = loadConfig({
+      ...process.env,
+      APP_ENV: "test",
+      DATABASE_PATH: databasePath,
+      REDIS_URL: redisUrl!,
+      ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
+      SESSION_SECRET: "test-session-secret-that-is-at-least-32-characters",
+      TRUSTED_ORIGINS: "http://localhost:5173,http://localhost:8080",
+      MIGRATIONS_PATH: "migrations",
+      WEB_ROOT: "apps/web/dist"
+    });
+    database = createDatabase(databasePath);
+    redis = createRedis(redisUrl!);
+    await runSqlMigrations(database, "migrations");
+    await syncCatalog(database.db);
+    await database.db
+      .insert(adminUsers)
+      .values({ username, passwordHash: await hashPassword(password) });
+    const logger = createLogger(config);
+    const services = await createServices(config, database.db, redis, logger);
+    app = createApp({ config, database, redis, logger, services });
+  });
+
+  afterAll(async () => {
+    if (integrationTokenId)
+      await database.db.delete(apiTokens).where(eq(apiTokens.id, integrationTokenId));
+    await database.db.delete(adminUsers).where(eq(adminUsers.username, username));
+    await redis.quit();
+    await database.close();
+  });
+
+  it("enforces login, CSRF, Bearer scope, and Origin checks", async () => {
+    const login = await app.request("/api/admin/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password })
+    });
+    expect(login.status).toBe(200);
+    const cookiePairs = login.headers.get("set-cookie") ?? "";
+    const session = /sh_session=([^;,]+)/.exec(cookiePairs)?.[1];
+    const csrf = /sh_csrf=([^;,]+)/.exec(cookiePairs)?.[1];
+    expect(session).toBeTruthy();
+    expect(csrf).toBeTruthy();
+
+    const blocked = await app.request("/api/admin/v1/tokens", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: `sh_session=${session}` },
+      body: JSON.stringify({ name: randomUUID() })
+    });
+    expect(blocked.status).toBe(403);
+
+    const created = await app.request("/api/admin/v1/tokens", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `sh_session=${session}`,
+        "X-CSRF-Token": csrf!
+      },
+      body: JSON.stringify({
+        name: randomUUID(),
+        scopes: ["providers:read", "search:read", "fetch:read"],
+        allowed_providers: [],
+        rpm_limit: 100,
+        daily_limit: 1000,
+        monthly_limit: 5000,
+        expires_at: null
+      })
+    });
+    expect(created.status).toBe(201);
+    const payload = (await created.json()) as { token: { id: string; plaintext: string } };
+    integrationToken = payload.token.plaintext;
+    integrationTokenId = payload.token.id;
+    const capabilities = await app.request("/api/v1/capabilities", {
+      headers: { Authorization: `Bearer ${payload.token.plaintext}` }
+    });
+    expect(capabilities.status).toBe(200);
+    expect(((await capabilities.json()) as { providers: unknown[] }).providers).toHaveLength(26);
+
+    const overview = await app.request("/api/admin/v1/stats/overview", {
+      headers: { Cookie: `sh_session=${session}` }
+    });
+    expect(overview.status).toBe(200);
+    expect(((await overview.json()) as { providers: { total: number } }).providers.total).toBe(26);
+
+    const originBlocked = await app.request("/api/v1/capabilities", {
+      headers: {
+        Authorization: `Bearer ${payload.token.plaintext}`,
+        Origin: "https://evil.example"
+      }
+    });
+    expect(originBlocked.status).toBe(403);
+  });
+
+  it("rejects SSRF fetch targets even for an authenticated user flow", async () => {
+    const denied = await app.request("/api/v1/fetch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${integrationToken}` },
+      body: JSON.stringify({ url: "http://169.254.169.254/latest/meta-data" })
+    });
+    expect(denied.status).toBe(400);
+  });
+});

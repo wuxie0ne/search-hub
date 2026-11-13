@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.vite/
+coverage/
+.env
+.env.local
+*.log
+logs/*
+!logs/.gitkeep
+data/*
+!data/.gitkeep
+backups/*
+!backups/.gitkeep
+.DS_Store
+*.tsbuildinfo
