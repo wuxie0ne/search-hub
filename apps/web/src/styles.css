@@ -230,6 +230,31 @@ nav {
 .form-grid .wide {
   grid-column: 1 / -1;
 }
+.form-hint {
+  width: 100%;
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.form-hint.warning {
+  color: var(--danger);
+}
+.provider-option {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+}
+.provider-option small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.table-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
 .bar-list {
   display: grid;
   gap: 13px;

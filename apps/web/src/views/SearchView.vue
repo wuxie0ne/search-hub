@@ -4,11 +4,15 @@ import { ElMessage } from "element-plus";
 import { request } from "@/api";
 import { t } from "@/i18n";
 
+type FilterKey = "language" | "region" | "freshness" | "includeDomains" | "excludeDomains";
 interface Provider {
   instanceId: string;
   code: string;
   name: string;
   enabled: boolean;
+  capabilities: string[];
+  supported_filters: Record<FilterKey, boolean>;
+  max_results: number;
   implementation_status: string;
   adapter_available: boolean;
 }
@@ -73,6 +77,82 @@ const freshnessOptions = computed(
       ["year", t("最近一年")]
     ] as const
 );
+const capabilityLabels: Record<string, string> = {
+  web_search: "网页搜索",
+  news_search: "新闻搜索",
+  academic_search: "学术搜索",
+  image_search: "图片搜索",
+  shopping_search: "购物搜索",
+  maps_search: "地图搜索",
+  extract: "网页提取",
+  crawl: "网页爬取",
+  research: "深度研究"
+};
+const filterLabels: Record<FilterKey, string> = {
+  language: "语言",
+  region: "地区",
+  freshness: "时间范围",
+  includeDomains: "包含域名",
+  excludeDomains: "排除域名"
+};
+const filterKeys: FilterKey[] = [
+  "language",
+  "region",
+  "freshness",
+  "includeDomains",
+  "excludeDomains"
+];
+function capabilityLabel(capability: string) {
+  return t(capabilityLabels[capability] ?? capability);
+}
+function filterLabel(filter: FilterKey) {
+  return t(filterLabels[filter]);
+}
+function providerSupportsIntent(provider: Provider): boolean {
+  if (form.intent === "news") return provider.capabilities.includes("news_search");
+  if (form.intent === "academic") return provider.capabilities.includes("academic_search");
+  return provider.capabilities.includes("web_search") || provider.capabilities.includes("research");
+}
+function activeFilter(filter: FilterKey): boolean {
+  if (filter === "includeDomains")
+    return form.includeDomains.split(",").some((value) => value.trim());
+  if (filter === "excludeDomains")
+    return form.excludeDomains.split(",").some((value) => value.trim());
+  if (filter === "freshness") return Boolean(form.freshness);
+  return Boolean(form[filter].trim());
+}
+function selectedFilterHint(filter: FilterKey): string {
+  if (!activeFilter(filter) || !form.providers.length) return "";
+  const selected = providers.value.filter((provider) => form.providers.includes(provider.code));
+  const unsupported = selected.filter((provider) => !provider.supported_filters[filter]);
+  if (unsupported.length === 0) return "";
+  const names = unsupported.map((provider) => provider.name).join("、");
+  return unsupported.length === selected.length
+    ? t("已选渠道均不支持{filter}", { filter: filterLabel(filter) })
+    : t("以下渠道不支持{filter}，搜索时会跳过：{providers}", {
+        filter: filterLabel(filter),
+        providers: names
+      });
+}
+function unsupportedActiveFilters(): string[] {
+  if (!form.providers.length) return [];
+  const selected = providers.value.filter((provider) => form.providers.includes(provider.code));
+  return filterKeys
+    .filter(
+      (filter) =>
+        activeFilter(filter) && selected.every((provider) => !provider.supported_filters[filter])
+    )
+    .map(filterLabel);
+}
+const capabilityPanels = ref<string[]>(["capabilities"]);
+const selectedProviderObjects = computed(() =>
+  providers.value.filter((provider) => form.providers.includes(provider.code))
+);
+const selectedIntentMismatch = computed(
+  () =>
+    selectedProviderObjects.value.length > 0 &&
+    !selectedProviderObjects.value.some((provider) => providerSupportsIntent(provider))
+);
 const attemptStatusLabels: Record<string, string> = {
   success: "成功",
   empty: "空结果",
@@ -113,6 +193,17 @@ async function search() {
   if (!form.query.trim()) return;
   if (form.strategy === "single" && form.providers.length !== 1) {
     ElMessage.warning(t("“指定渠道”策略必须且只能选择一个渠道"));
+    return;
+  }
+  if (selectedIntentMismatch.value) {
+    ElMessage.warning(t("已选渠道不支持当前搜索意图"));
+    return;
+  }
+  const unsupported = unsupportedActiveFilters();
+  if (unsupported.length > 0) {
+    ElMessage.warning(
+      t("已选渠道不支持这些筛选条件：{filters}", { filters: unsupported.join("、") })
+    );
     return;
   }
   loading.value = true;
@@ -182,40 +273,130 @@ onMounted(loadProviders);
                 :value="value" /></el-select
           ></el-form-item>
           <el-form-item :label="t('渠道')"
-            ><el-select v-model="form.providers" multiple collapse-tags style="width: 100%"
+            ><el-select
+              v-model="form.providers"
+              multiple
+              clearable
+              collapse-tags
+              style="width: 100%"
               ><el-option
                 v-for="provider in providers"
                 :key="provider.code"
                 :label="provider.name"
-                :value="provider.code" /></el-select
-          ></el-form-item>
-          <el-form-item :label="t('语言')"><el-input v-model="form.language" /></el-form-item>
-          <el-form-item :label="t('地区')"><el-input v-model="form.region" /></el-form-item>
-          <el-form-item :label="t('时间范围')"
-            ><el-select v-model="form.freshness" clearable
-              ><el-option
+                :value="provider.code"
+                :disabled="!provider.enabled"
+              >
+                <div class="provider-option">
+                  <span>{{ provider.name }}</span>
+                  <small>{{
+                    provider.capabilities.map(capabilityLabel).join(" · ") || t("未声明能力")
+                  }}</small>
+                </div>
+              </el-option></el-select
+            >
+            <div class="form-hint">
+              {{ t("留空时自动选择渠道；自动模式会跳过不支持当前参数的渠道，指定渠道必须兼容") }}
+            </div>
+          </el-form-item>
+          <el-form-item :label="t('语言')">
+            <el-input v-model="form.language" clearable />
+            <div v-if="selectedFilterHint('language')" class="form-hint warning">
+              {{ selectedFilterHint("language") }}
+            </div>
+          </el-form-item>
+          <el-form-item :label="t('地区')">
+            <el-input v-model="form.region" clearable />
+            <div v-if="selectedFilterHint('region')" class="form-hint warning">
+              {{ selectedFilterHint("region") }}
+            </div>
+          </el-form-item>
+          <el-form-item :label="t('时间范围')">
+            <el-select v-model="form.freshness" clearable>
+              <el-option
                 v-for="[value, label] in freshnessOptions"
                 :key="value"
                 :label="label"
-                :value="value" /></el-select
-          ></el-form-item>
+                :value="value"
+              />
+            </el-select>
+            <div v-if="selectedFilterHint('freshness')" class="form-hint warning">
+              {{ selectedFilterHint("freshness") }}
+            </div>
+          </el-form-item>
           <el-form-item :label="t('最大结果数')"
             ><el-input-number v-model="form.maxResults" :min="1" :max="50"
           /></el-form-item>
           <el-form-item :label="t('最低结果数')"
             ><el-input-number v-model="form.minResults" :min="0" :max="50"
           /></el-form-item>
-          <el-form-item :label="t('包含域名')"
-            ><el-input v-model="form.includeDomains" placeholder="example.com, docs.example.com"
-          /></el-form-item>
-          <el-form-item :label="t('排除域名')"
-            ><el-input v-model="form.excludeDomains" placeholder="spam.example"
-          /></el-form-item>
+          <el-form-item :label="t('包含域名')">
+            <el-input v-model="form.includeDomains" placeholder="example.com, docs.example.com" />
+            <div v-if="selectedFilterHint('includeDomains')" class="form-hint warning">
+              {{ selectedFilterHint("includeDomains") }}
+            </div>
+          </el-form-item>
+          <el-form-item :label="t('排除域名')">
+            <el-input v-model="form.excludeDomains" placeholder="spam.example" />
+            <div v-if="selectedFilterHint('excludeDomains')" class="form-hint warning">
+              {{ selectedFilterHint("excludeDomains") }}
+            </div>
+          </el-form-item>
         </div>
         <el-button type="primary" size="large" :loading="loading" @click="search">{{
           t("开始搜索")
         }}</el-button>
       </el-form>
+    </article>
+
+    <article class="panel">
+      <el-collapse v-model="capabilityPanels">
+        <el-collapse-item :title="t('渠道参数能力')" name="capabilities">
+          <p class="form-hint">{{ t("这里列出每个渠道支持的搜索类型、筛选参数和最大结果数。") }}</p>
+          <el-table :data="providers" size="small" max-height="420">
+            <el-table-column :label="t('渠道')" min-width="140">
+              <template #default="{ row }">
+                <strong>{{ row.name }}</strong><br /><span class="mono">{{ row.code }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('启用')" width="80">
+              <template #default="{ row }">{{ row.enabled ? t("是") : t("否") }}</template>
+            </el-table-column>
+            <el-table-column :label="t('搜索类型')" min-width="210">
+              <template #default="{ row }">
+                <div class="table-tags">
+                  <el-tag
+                    v-for="capability in row.capabilities"
+                    :key="capability"
+                    size="small"
+                    effect="plain"
+                    >{{ capabilityLabel(capability) }}</el-tag
+                  >
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('可用筛选参数')" min-width="280">
+              <template #default="{ row }">
+                <div class="table-tags">
+                  <el-tag
+                    v-for="filter in filterKeys.filter((key) => row.supported_filters[key])"
+                    :key="filter"
+                    size="small"
+                    type="success"
+                    effect="plain"
+                    >{{ filterLabel(filter) }}</el-tag
+                  >
+                  <span
+                    v-if="!filterKeys.some((key) => row.supported_filters[key])"
+                    class="form-hint"
+                    >{{ t("无额外筛选") }}</span
+                  >
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="max_results" :label="t('最大结果数')" width="110" />
+          </el-table>
+        </el-collapse-item>
+      </el-collapse>
     </article>
 
     <template v-if="response">

@@ -165,11 +165,20 @@ describe("HTTP application integration", () => {
       headers: { Cookie: `sh_session=${session}` }
     });
     expect(providerResponse.status).toBe(200);
-    const targets = (
+    const providerList = (
       (await providerResponse.json()) as {
-        providers: { instanceId: string; name: string; code: string }[];
+        providers: {
+          instanceId: string;
+          name: string;
+          code: string;
+          supported_filters: Record<string, boolean>;
+        }[];
       }
-    ).providers.slice(0, 2);
+    ).providers;
+    expect(
+      providerList.find((provider) => provider.code === "anysearch")?.supported_filters
+    ).toMatchObject({ language: true, region: true });
+    const targets = providerList.slice(0, 2);
     expect(targets).toHaveLength(2);
 
     const createdCredentials: { id: string; alias: string; provider: (typeof targets)[number] }[] =

@@ -203,6 +203,7 @@ export function createAdminRoutes(
           ...runtime,
           name: definition?.name ?? runtime.code,
           capabilities: definition?.capabilities ?? [],
+          supported_filters: definition?.supportedFilters ?? {},
           max_results: definition?.maxResults ?? 10,
           implementation_status: definition?.implementationStatus ?? "planned",
           credential_mode: definition?.credentialMode ?? "required",

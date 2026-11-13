@@ -218,6 +218,7 @@ const messages: Record<string, string> = {
   超时: "Timeout",
   跳过: "Skipped",
   搜索意图: "Search intent",
+  搜索类型: "Search types",
   搜索策略: "Search strategy",
   语言: "Language",
   地区: "Region",
@@ -226,6 +227,20 @@ const messages: Record<string, string> = {
   最低结果数: "Minimum results",
   包含域名: "Include domains",
   排除域名: "Exclude domains",
+  可用筛选参数: "Supported filters",
+  无额外筛选: "No additional filters",
+  渠道参数能力: "Provider parameter capabilities",
+  "留空时自动选择渠道；自动模式会跳过不支持当前参数的渠道，指定渠道必须兼容":
+    "Leave providers blank for automatic selection. Auto mode skips providers that do not support the active parameters; explicitly selected providers must be compatible.",
+  "已选渠道均不支持{filter}": "None of the selected providers supports {filter}.",
+  "以下渠道不支持{filter}，搜索时会跳过：{providers}":
+    "These providers do not support {filter} and will be skipped: {providers}",
+  "已选渠道不支持这些筛选条件：{filters}":
+    "The selected providers do not support these filters: {filters}",
+  已选渠道不支持当前搜索意图: "The selected providers do not support the current search intent",
+  未声明能力: "No capabilities declared",
+  "这里列出每个渠道支持的搜索类型、筛选参数和最大结果数。":
+    "This table lists the search types, filters, and maximum result count supported by each provider.",
   开始搜索: "Search",
   结果数: "Results",
   延迟: "Latency",
