@@ -2,7 +2,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { requestId } from "hono/request-id";
 import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Logger } from "pino";
 
@@ -51,16 +51,21 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnvironment> {
 
   app.use("*", requestId());
   app.use("*", secureHeaders());
-  app.use("*", async (context, next) => {
+  const originGuard: MiddlewareHandler<AppEnvironment> = async (context, next) => {
     const origin = context.req.header("origin");
-    if (origin && !dependencies.config.trustedOrigins.includes(origin)) {
+    if (
+      origin &&
+      origin !== new URL(context.req.url).origin &&
+      !dependencies.config.trustedOrigins.includes(origin)
+    ) {
       return context.json(
         { error: { code: "origin_forbidden", message: "Origin is not allowed" } },
         403
       );
     }
     await next();
-  });
+  };
+  app.use("/api/*", originGuard);
   app.use(
     "/api/*",
     cors({
@@ -113,6 +118,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnvironment> {
   app.route("/api/admin/v1", createAdminRoutes(dependencies.services, adminAuth));
 
   if (dependencies.config.MCP_ENABLED) {
+    app.use(dependencies.config.MCP_PATH, originGuard);
     app.all(
       dependencies.config.MCP_PATH,
       bodyLimit({

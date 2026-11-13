@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 
@@ -20,6 +23,7 @@ const databasePath = process.env.TEST_DATABASE_PATH ?? ":memory:";
 
 describe("HTTP application integration", () => {
   let database: DatabaseHandle;
+  let webRoot = "";
   let app: ReturnType<typeof createApp>;
   const username = `test-admin-${randomUUID()}`;
   const password = "IntegrationPassword123";
@@ -27,6 +31,9 @@ describe("HTTP application integration", () => {
   let integrationTokenId = "";
 
   beforeAll(async () => {
+    webRoot = await mkdtemp(join(tmpdir(), "searchhub-web-"));
+    await mkdir(join(webRoot, "assets"), { recursive: true });
+    await writeFile(join(webRoot, "assets", "test.css"), "body { color: #111; }");
     const config = loadConfig({
       ...process.env,
       APP_ENV: "test",
@@ -35,7 +42,7 @@ describe("HTTP application integration", () => {
       SESSION_SECRET: "test-session-secret-that-is-at-least-32-characters",
       TRUSTED_ORIGINS: "http://localhost:5173,http://localhost:8080",
       MIGRATIONS_PATH: "migrations",
-      WEB_ROOT: "apps/web/dist"
+      WEB_ROOT: webRoot
     });
     database = createDatabase(databasePath);
     await runSqlMigrations(database, "migrations");
@@ -53,6 +60,7 @@ describe("HTTP application integration", () => {
       await database.db.delete(apiTokens).where(eq(apiTokens.id, integrationTokenId));
     await database.db.delete(adminUsers).where(eq(adminUsers.username, username));
     await database.close();
+    await rm(webRoot, { recursive: true, force: true });
   });
 
   it("enforces login, CSRF, Bearer scope, and Origin checks", async () => {
@@ -96,11 +104,29 @@ describe("HTTP application integration", () => {
     const payload = (await created.json()) as { token: { id: string; plaintext: string } };
     integrationToken = payload.token.plaintext;
     integrationTokenId = payload.token.id;
-    const capabilities = await app.request("/api/v1/capabilities", {
-      headers: { Authorization: `Bearer ${payload.token.plaintext}` }
+    const sameOriginCapabilities = await app.request(
+      "http://100.64.1.99:8080/api/v1/capabilities",
+      {
+        headers: {
+          Authorization: `Bearer ${payload.token.plaintext}`,
+          Origin: "http://100.64.1.99:8080"
+        }
+      }
+    );
+    expect(sameOriginCapabilities.status).toBe(200);
+    expect(
+      ((await sameOriginCapabilities.json()) as { providers: unknown[] }).providers
+    ).toHaveLength(26);
+
+    const asset = await app.request("http://100.64.1.99:8080/assets/test.css", {
+      headers: {
+        Accept: "text/css,*/*;q=0.1",
+        Origin: "http://100.64.1.99:8080"
+      }
     });
-    expect(capabilities.status).toBe(200);
-    expect(((await capabilities.json()) as { providers: unknown[] }).providers).toHaveLength(26);
+    expect(asset.status).toBe(200);
+    expect(asset.headers.get("content-type")).toContain("text/css");
+    expect(await asset.text()).toContain("color");
 
     const overview = await app.request("/api/admin/v1/stats/overview", {
       headers: { Cookie: `sh_session=${session}` }
@@ -108,7 +134,7 @@ describe("HTTP application integration", () => {
     expect(overview.status).toBe(200);
     expect(((await overview.json()) as { providers: { total: number } }).providers.total).toBe(26);
 
-    const originBlocked = await app.request("/api/v1/capabilities", {
+    const originBlocked = await app.request("http://100.64.1.99:8080/api/v1/capabilities", {
       headers: {
         Authorization: `Bearer ${payload.token.plaintext}`,
         Origin: "https://evil.example"
