@@ -1,28 +1,36 @@
 <script setup lang="ts">
-import { computed, watchEffect } from "vue";
+import { computed, onMounted, onUnmounted, watchEffect } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import LocaleSwitcher from "@/components/LocaleSwitcher.vue";
-import { elementLocale, t } from "@/i18n";
+import zhCn from "element-plus/es/locale/lang/zh-cn";
+import AppIcon from "@/components/AppIcon.vue";
 import { useAuthStore } from "@/stores/auth";
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const publicPage = computed(() => Boolean(route.meta.public));
+
 const navigation = [
-  ["/", "概览", "OV"],
-  ["/providers", "搜索渠道", "PR"],
-  ["/credentials", "Key 池", "KY"],
-  ["/search", "搜索调试", "SE"],
-  ["/monitoring", "运行监控", "MO"],
-  ["/tokens", "API Token", "TK"],
-  ["/logs", "历史与审计", "LG"],
-  ["/settings", "系统设置", "ST"]
+  { path: "/", label: "概览与接入", icon: "overview" },
+  { path: "/providers", label: "渠道与 Key 池", icon: "providers" },
+  { path: "/search", label: "搜索调试台", icon: "search" },
+  { path: "/tokens", label: "API Token", icon: "tokens" },
+  { path: "/logs", label: "请求日志", icon: "logs" },
+  { path: "/settings", label: "系统设置", icon: "settings" }
 ] as const;
+
 watchEffect(() => {
-  const pageTitle = String(route.meta.title ?? "SearchHub");
-  document.title = `${t(pageTitle)} · SearchHub`;
+  document.title = `${String(route.meta.title ?? "SearchHub")} · SearchHub`;
 });
+
+function onUnauthorized() {
+  auth.user = null;
+  void router.push("/login");
+}
+
+onMounted(() => window.addEventListener("searchhub:unauthorized", onUnauthorized));
+onUnmounted(() => window.removeEventListener("searchhub:unauthorized", onUnauthorized));
+
 async function logout() {
   await auth.logout();
   await router.push("/login");
@@ -30,44 +38,52 @@ async function logout() {
 </script>
 
 <template>
-  <el-config-provider :locale="elementLocale">
+  <el-config-provider :locale="zhCn">
     <router-view v-if="publicPage" />
-    <div v-else class="shell">
+    <div v-else class="app-shell">
       <aside class="sidebar">
         <div class="brand">
           <span class="brand-mark">S</span>
           <div>
-            <strong>SearchHub</strong><small>{{ t("搜索网关控制台") }}</small>
+            <div class="brand-title">SearchHub</div>
+            <div class="brand-sub">AI Search Gateway</div>
           </div>
         </div>
-        <nav>
+
+        <nav class="nav-list">
           <router-link
-            v-for="[path, label, glyph] in navigation"
-            :key="path"
-            :to="path"
-            class="nav-link"
+            v-for="item in navigation"
+            :key="item.path"
+            :to="item.path"
+            class="nav-item"
           >
-            <span class="nav-glyph">{{ glyph }}</span><span>{{ t(label) }}</span>
+            <AppIcon :name="item.icon" :size="16" />
+            <span>{{ item.label }}</span>
           </router-link>
         </nav>
-        <div class="sidebar-foot">
-          <span class="status-dot"></span><span>{{ auth.user?.username }}</span>
-          <button class="link-button" @click="logout">{{ t("退出登录") }}</button>
+
+        <div class="sidebar-footer">
+          <div class="user-pill">
+            <span class="user-dot"></span>
+            <span>{{ auth.user?.username }}</span>
+          </div>
+          <button class="icon-btn" title="退出登录" @click="logout">
+            <AppIcon name="logout" :size="15" />
+          </button>
         </div>
       </aside>
-      <main class="main-panel">
+
+      <div class="main-area">
         <header class="topbar">
-          <div>
-            <p class="eyebrow">{{ t("运维控制台") }}</p>
-            <h1>{{ t(String(route.meta.title ?? "SearchHub")) }}</h1>
-          </div>
-          <div class="topbar-actions">
-            <el-tag effect="plain">{{ t("自托管") }}</el-tag>
-            <LocaleSwitcher />
+          <h1 class="topbar-title">{{ String(route.meta.title ?? "SearchHub") }}</h1>
+          <div class="topbar-meta">
+            <span>MCP + REST Gateway</span>
           </div>
         </header>
-        <router-view />
-      </main>
+        <main class="page-body">
+          <router-view />
+        </main>
+      </div>
     </div>
   </el-config-provider>
 </template>

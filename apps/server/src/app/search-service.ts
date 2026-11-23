@@ -1,0 +1,251 @@
+import { createHash, randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import type { AppConfig } from "../config.js";
+import {
+  ProviderError,
+  type FetchResponse,
+  type ProviderMetadata,
+  type SearchRequest,
+  type SearchResponse
+} from "../core/types.js";
+import { credentials, providers, searchLogs, type AppDatabase } from "../db/index.js";
+import type { KeyPoolService } from "../keypool/service.js";
+import type { ProviderRegistry } from "../providers/registry.js";
+import type { TtlCache } from "../router/cache.js";
+import type { CircuitBreaker } from "../router/circuit.js";
+import { RouterError, type ProviderRoute, type SearchRouter } from "../router/router.js";
+import { fetchPublicText } from "../security/ssrf.js";
+
+export interface SearchAccess {
+  readonly apiTokenId?: string;
+  readonly allowedProviders?: readonly string[];
+}
+
+export interface ProviderStatusItem {
+  readonly metadata: ProviderMetadata;
+  readonly enabled: boolean;
+  readonly priority: number;
+  readonly weight: number;
+  readonly circuitState: "closed" | "open" | "half_open";
+  readonly activeCredentials: number;
+}
+
+export class SearchService {
+  readonly #router: SearchRouter;
+  readonly #db: AppDatabase;
+  readonly #fetchCache: TtlCache;
+  readonly #registry: ProviderRegistry;
+  readonly #circuit: CircuitBreaker;
+  readonly #config: AppConfig;
+
+  constructor(deps: {
+    router: SearchRouter;
+    db: AppDatabase;
+    fetchCache: TtlCache;
+    registry: ProviderRegistry;
+    circuit: CircuitBreaker;
+    config: AppConfig;
+  }) {
+    this.#router = deps.router;
+    this.#db = deps.db;
+    this.#fetchCache = deps.fetchCache;
+    this.#registry = deps.registry;
+    this.#circuit = deps.circuit;
+    this.#config = deps.config;
+  }
+
+  async search(
+    input: SearchRequest,
+    requestId: string,
+    signal?: AbortSignal,
+    access: SearchAccess = {}
+  ): Promise<SearchResponse> {
+    const startedAt = performance.now();
+    try {
+      const result = await this.#router.search(input, {
+        requestId,
+        ...(signal ? { signal } : {}),
+        ...(access.allowedProviders ? { allowedProviders: access.allowedProviders } : {})
+      });
+      const status: SearchResponse["status"] =
+        result.results.length === 0
+          ? "empty"
+          : result.attempts.some((a) => a.status === "failure" || a.status === "timeout")
+            ? "partial"
+            : "success";
+
+      await this.#writeLog({
+        requestId,
+        apiTokenId: access.apiTokenId ?? null,
+        query: this.#config.SEARCH_LOG_QUERY_TEXT ? input.query : null,
+        strategy: input.strategy,
+        intent: input.intent,
+        status,
+        providersUsed: [...result.providersUsed],
+        resultCount: result.results.length,
+        cacheHit: result.cacheHit,
+        latencyMs: result.latencyMs,
+        attemptsJson: [...result.attempts],
+        errorCode: null
+      });
+
+      return {
+        requestId,
+        status,
+        ...result
+      };
+    } catch (error) {
+      const latencyMs = Math.round(performance.now() - startedAt);
+      const errorCode = error instanceof RouterError ? error.code : "search_failed";
+      await this.#writeLog({
+        requestId,
+        apiTokenId: access.apiTokenId ?? null,
+        query: this.#config.SEARCH_LOG_QUERY_TEXT ? input.query : null,
+        strategy: input.strategy,
+        intent: input.intent,
+        status: "error",
+        providersUsed: [],
+        resultCount: 0,
+        cacheHit: false,
+        latencyMs,
+        attemptsJson: [],
+        errorCode
+      });
+      throw error;
+    }
+  }
+
+  async fetch(
+    url: string,
+    maxCharacters: number,
+    signal?: AbortSignal
+  ): Promise<FetchResponse> {
+    const key = `fetch:${createHash("sha256").update(`${url}:${maxCharacters}`).digest("hex")}`;
+    const cached = this.#fetchCache.get<FetchResponse>(key);
+    if (cached) return { ...cached, cacheHit: true };
+
+    const page = await fetchPublicText(url, {
+      maxCharacters,
+      timeoutMs: this.#config.PROVIDER_TIMEOUT_MS,
+      ...(signal ? { signal } : {})
+    });
+    const output: FetchResponse = {
+      ...page,
+      cacheHit: false
+    };
+    this.#fetchCache.set(key, output, 3_600);
+    return output;
+  }
+
+  capabilities() {
+    const providersList = this.#registry.catalog();
+    const capabilities = [...new Set(providersList.flatMap((p) => p.capabilities))].sort();
+    return {
+      providers: providersList,
+      capabilities,
+      languages: ["en", "zh", "ja", "ko", "de", "fr", "es"],
+      regions: ["us", "cn", "gb", "jp", "de", "fr"]
+    };
+  }
+
+  async status(allowedProviders?: readonly string[]): Promise<ProviderStatusItem[]> {
+    const rows = await this.#db.select().from(providers);
+    const credRows = await this.#db.select().from(credentials);
+    const allowedSet = allowedProviders?.length ? new Set(allowedProviders) : null;
+
+    const result: ProviderStatusItem[] = [];
+    for (const adapter of this.#registry.list()) {
+      const id = adapter.metadata.id;
+      if (allowedSet && !allowedSet.has(id)) continue;
+      const row = rows.find((r) => r.code === id);
+      const activeCredentials = credRows.filter(
+        (c) => c.providerCode === id && c.status === "active"
+      ).length;
+      result.push({
+        metadata: adapter.metadata,
+        enabled: row?.enabled ?? false,
+        priority: row?.priority ?? 100,
+        weight: row?.weight ?? 1,
+        circuitState: this.#circuit.snapshot(id).state,
+        activeCredentials
+      });
+    }
+    return result;
+  }
+
+  async #writeLog(entry: typeof searchLogs.$inferInsert): Promise<void> {
+    await this.#db
+      .insert(searchLogs)
+      .values({ id: randomUUID(), ...entry })
+      .catch(() => undefined);
+  }
+}
+
+export async function buildRoutesFromDb(
+  db: AppDatabase,
+  registry: ProviderRegistry,
+  keyPool: KeyPoolService
+): Promise<ProviderRoute[]> {
+  const rows = await db.select().from(providers);
+  return rows.flatMap((row) => {
+    const adapter = registry.get(row.code);
+    if (!adapter) return [];
+    return [
+      {
+        metadata: adapter.metadata,
+        enabled: row.enabled,
+        priority: row.priority,
+        weight: row.weight,
+        timeoutMs: row.timeoutMs,
+        async execute(input, options) {
+          const acquired = await keyPool.acquire(row.code);
+          if (!acquired) {
+            if (adapter.metadata.credentialMode === "optional") {
+              const output = await adapter.search(input, {
+                ...(row.baseUrl ? { endpoint: row.baseUrl } : {}),
+                timeoutMs: row.timeoutMs,
+                signal: options.signal,
+                requestId: options.requestId
+              });
+              return { output };
+            }
+            throw new ProviderError({
+              code: "configuration",
+              message: `No active credential available for ${adapter.metadata.name}`,
+              retryable: false,
+              affectsCredential: false
+            });
+          }
+          try {
+            const output = await adapter.search(input, {
+              credential: acquired.secret,
+              ...(row.baseUrl ? { endpoint: row.baseUrl } : {}),
+              timeoutMs: row.timeoutMs,
+              signal: options.signal,
+              requestId: options.requestId
+            });
+            await keyPool.recordSuccess(acquired.lease.credentialId);
+            return { output, credentialId: acquired.lease.credentialId };
+          } catch (error) {
+            const code = await keyPool.recordFailure(acquired.lease.credentialId, error);
+            if (
+              adapter.metadata.credentialMode === "optional" &&
+              (code === "quota_exhausted" || code === "rate_limited" || code === "invalid_credential")
+            ) {
+              const output = await adapter.search(input, {
+                ...(row.baseUrl ? { endpoint: row.baseUrl } : {}),
+                timeoutMs: row.timeoutMs,
+                signal: options.signal,
+                requestId: options.requestId
+              });
+              return { output };
+            }
+            throw error;
+          } finally {
+            acquired.release();
+          }
+        }
+      }
+    ];
+  });
+}

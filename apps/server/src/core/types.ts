@@ -1,0 +1,154 @@
+import { z } from "zod";
+
+export const ProviderCapabilitySchema = z.enum([
+  "web_search",
+  "news_search",
+  "academic_search",
+  "extract",
+  "research"
+]);
+export type ProviderCapability = z.infer<typeof ProviderCapabilitySchema>;
+
+export const SearchStrategySchema = z.enum(["auto", "fallback", "parallel", "single"]);
+export type SearchStrategy = z.infer<typeof SearchStrategySchema>;
+
+export const SearchIntentSchema = z.enum(["general", "news", "academic"]);
+export type SearchIntent = z.infer<typeof SearchIntentSchema>;
+
+export const FreshnessSchema = z.enum(["day", "week", "month", "year"]);
+export type Freshness = z.infer<typeof FreshnessSchema>;
+
+export interface SupportedFilters {
+  readonly language: boolean;
+  readonly region: boolean;
+  readonly freshness: boolean;
+  readonly includeDomains: boolean;
+  readonly excludeDomains: boolean;
+}
+
+export interface ProviderMetadata {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly credentialMode: "required" | "optional";
+  readonly capabilities: readonly ProviderCapability[];
+  readonly supportedFilters: SupportedFilters;
+  readonly maxResults: number;
+  readonly website: string;
+  readonly defaultEndpoint: string;
+}
+
+export const SearchRequestSchema = z
+  .object({
+    query: z.string().trim().min(1).max(2_000),
+    strategy: SearchStrategySchema.default("auto"),
+    providers: z.array(z.string().trim().min(1)).max(10).default([]),
+    intent: SearchIntentSchema.default("general"),
+    maxResults: z.number().int().min(1).max(50).default(10),
+    minResults: z.number().int().min(0).max(50).default(1),
+    language: z.string().trim().min(2).max(16).optional(),
+    region: z.string().trim().min(2).max(16).optional(),
+    freshness: FreshnessSchema.optional(),
+    includeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
+    excludeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
+    includeContent: z.boolean().default(false)
+  })
+  .strict();
+
+export type SearchRequest = z.infer<typeof SearchRequestSchema>;
+
+export const FetchRequestSchema = z
+  .object({
+    url: z.url(),
+    maxCharacters: z.number().int().min(200).max(100_000).default(12_000)
+  })
+  .strict();
+
+export type FetchRequest = z.infer<typeof FetchRequestSchema>;
+
+export interface SearchResult {
+  readonly title: string;
+  readonly url: string;
+  readonly normalizedUrl: string;
+  readonly snippet: string;
+  readonly content?: string;
+  readonly publishedAt?: string;
+  readonly author?: string;
+  readonly score?: number;
+  readonly rrfScore?: number;
+  readonly providers: readonly string[];
+}
+
+export interface ProviderResultItem {
+  readonly title: string;
+  readonly url: string;
+  readonly snippet: string;
+  readonly content?: string | undefined;
+  readonly publishedAt?: string | undefined;
+  readonly author?: string | undefined;
+  readonly score?: number | undefined;
+}
+
+export type FailureCode =
+  | "invalid_credential"
+  | "quota_exhausted"
+  | "forbidden"
+  | "rate_limited"
+  | "timeout"
+  | "upstream_unavailable"
+  | "bad_response"
+  | "unsupported_filters"
+  | "configuration"
+  | "network_error"
+  | "unknown";
+
+export interface ProviderFailure {
+  readonly code: FailureCode;
+  readonly message: string;
+  readonly httpStatus?: number;
+  readonly retryAfterMs?: number;
+  readonly retryable: boolean;
+  readonly affectsCredential: boolean;
+}
+
+export class ProviderError extends Error {
+  readonly failure: ProviderFailure;
+  constructor(failure: ProviderFailure) {
+    super(failure.message);
+    this.name = "ProviderError";
+    this.failure = failure;
+  }
+}
+
+export interface AttemptRecord {
+  readonly provider: string;
+  readonly credentialId?: string;
+  readonly status: "success" | "empty" | "failure" | "timeout" | "skipped";
+  readonly latencyMs: number;
+  readonly resultCount: number;
+  readonly errorCode?: FailureCode;
+  readonly errorMessage?: string;
+}
+
+export interface SearchResponse {
+  readonly requestId: string;
+  readonly status: "success" | "partial" | "empty";
+  readonly results: readonly SearchResult[];
+  readonly providersUsed: readonly string[];
+  readonly deduplicatedCount: number;
+  readonly cacheHit: boolean;
+  readonly latencyMs: number;
+  readonly attempts: readonly AttemptRecord[];
+}
+
+export interface FetchResponse {
+  readonly url: string;
+  readonly title?: string;
+  readonly content: string;
+  readonly truncated: boolean;
+  readonly fetchedAt: string;
+  readonly cacheHit: boolean;
+}
+
+export const ApiScopeSchema = z.enum(["search:read", "fetch:read", "providers:read"]);
+export type ApiScope = z.infer<typeof ApiScopeSchema>;

@@ -1,34 +1,21 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import pino from "pino";
-
-import { createDatabase, runSqlMigrations } from "@searchhub/database";
-import { createMcpServer } from "@searchhub/mcp";
-import { initializeAdmin, syncCatalog } from "./bootstrap.js";
+import { createContainer } from "./app/container.js";
 import { loadConfig, loadLocalEnvironment } from "./config.js";
-import { createServices } from "./services.js";
+import { createLogger } from "./logger.js";
+import { createMcpServer } from "./mcp/server.js";
 
-loadLocalEnvironment();
-const config = loadConfig();
-const logger = pino({ level: config.LOG_LEVEL }, pino.destination(2));
-const database = createDatabase(config.DATABASE_PATH);
-
-try {
-  await runSqlMigrations(database, config.MIGRATIONS_PATH);
-  await syncCatalog(database.db);
-  await initializeAdmin(database.db, config);
-  const services = await createServices(config, database.db, logger);
-  const server = createMcpServer(services.searchApplication);
+async function main() {
+  loadLocalEnvironment();
+  const config = loadConfig();
+  const logger = createLogger(config.LOG_LEVEL, "stderr");
+  const container = await createContainer(config, logger);
+  const mcpServer = createMcpServer(container.searchService);
   const transport = new StdioServerTransport();
-  await server.connect(transport);
-  logger.info("SearchHub MCP stdio server connected");
-  const close = async () => {
-    await server.close();
-    await database.close();
-  };
-  process.once("SIGTERM", () => void close().finally(() => process.exit(0)));
-  process.once("SIGINT", () => void close().finally(() => process.exit(0)));
-} catch (error) {
-  logger.fatal(error, "SearchHub MCP stdio startup failed");
-  await database.close().catch(() => undefined);
-  process.exit(1);
+  await mcpServer.connect(transport);
+  logger.info("SearchHub MCP stdio transport connected");
 }
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -1,39 +1,49 @@
 import { serve } from "@hono/node-server";
-import { createDatabase, runSqlMigrations } from "@searchhub/database";
-
-import { createApp } from "./app.js";
+import { createContainer } from "./app/container.js";
+import { startRetentionJob } from "./app/retention.js";
 import { loadConfig, loadLocalEnvironment } from "./config.js";
+import { createApp } from "./http/app.js";
 import { createLogger } from "./logger.js";
-import { initializeAdmin, syncCatalog } from "./bootstrap.js";
-import { createServices } from "./services.js";
-import { startRetentionWorker } from "./retention.js";
 
-loadLocalEnvironment();
-const config = loadConfig();
-const logger = createLogger(config);
-const database = createDatabase(config.DATABASE_PATH);
+async function main() {
+  loadLocalEnvironment();
+  const config = loadConfig();
+  const logger = createLogger(config.LOG_LEVEL, "stdout");
+  const container = await createContainer(config, logger);
+  const stopRetention = startRetentionJob(
+    container.db,
+    config.SEARCH_LOG_RETENTION_DAYS,
+    logger
+  );
+  const { app, mcpManager } = createApp(container);
 
-try {
-  await runSqlMigrations(database, config.MIGRATIONS_PATH);
-  await syncCatalog(database.db);
-  await initializeAdmin(database.db, config);
-  const services = await createServices(config, database.db, logger);
-  const app = createApp({ config, database, logger, services });
-  const retention = startRetentionWorker(database.db, config, logger);
-  const server = serve({ fetch: app.fetch, hostname: config.HTTP_HOST, port: config.HTTP_PORT });
-  logger.info({ host: config.HTTP_HOST, port: config.HTTP_PORT }, "SearchHub listening");
+  const server = serve(
+    {
+      fetch: app.fetch,
+      hostname: config.HTTP_HOST,
+      port: config.HTTP_PORT
+    },
+    (info) => {
+      logger.info(
+        { host: info.address, port: info.port, mcpPath: config.MCP_PATH },
+        "SearchHub server listening"
+      );
+    }
+  );
 
-  const shutdown = async (signal: string) => {
-    logger.info({ signal }, "shutting down");
-    retention.stop();
+  const shutdown = async () => {
+    stopRetention();
+    await mcpManager.closeAll();
     server.close();
-    await database.close();
+    container.sqlite.close();
     process.exit(0);
   };
-  process.once("SIGTERM", () => void shutdown("SIGTERM"));
-  process.once("SIGINT", () => void shutdown("SIGINT"));
-} catch (error) {
-  logger.fatal(error, "failed to start SearchHub");
-  await database.close().catch(() => undefined);
-  process.exit(1);
+
+  process.on("SIGINT", () => void shutdown());
+  process.on("SIGTERM", () => void shutdown());
 }
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

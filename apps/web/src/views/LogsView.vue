@@ -1,144 +1,147 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-import { ElMessage } from "element-plus";
+import { computed, onMounted, ref } from "vue";
 import { request } from "@/api";
-import { dateLocale, t } from "@/i18n";
+import AppIcon from "@/components/AppIcon.vue";
+import StatusBadge from "@/components/StatusBadge.vue";
 
-interface SearchLog {
-  id: string;
-  request_id: string;
-  query_text?: string;
-  intent: string;
-  strategy: string;
+interface AttemptRecord {
+  provider: string;
   status: string;
-  result_count: number;
-  deduplicated_count: number;
-  latency_ms: number;
-  cache_hit: boolean;
-  error_type?: string;
-  created_at: string;
+  latencyMs: number;
+  resultCount: number;
+  errorCode?: string;
+  errorMessage?: string;
 }
-interface AuditLog {
+
+interface LogItem {
   id: string;
-  actor_type: string;
-  actor_id?: string;
-  action: string;
-  resource_type: string;
-  resource_id?: string;
-  metadata: Record<string, unknown>;
-  ip_address?: string;
-  created_at: string;
+  requestId: string;
+  apiTokenId: string | null;
+  query: string | null;
+  strategy: string;
+  intent: string;
+  status: "success" | "partial" | "empty" | "error";
+  providersUsed: string[];
+  resultCount: number;
+  cacheHit: boolean;
+  latencyMs: number;
+  attempts: AttemptRecord[];
+  errorCode: string | null;
+  createdAt: string;
 }
-const statusLabels: Record<string, string> = {
-  success: "成功",
-  partial: "部分成功",
-  failure: "失败"
-};
-const strategyLabels: Record<string, string> = {
-  auto: "自动",
-  fallback: "顺序回退",
-  parallel: "并行",
-  single: "指定渠道"
-};
-function statusLabel(status: string) {
-  return t(statusLabels[status] ?? status);
+
+const logs = ref<LogItem[]>([]);
+const loading = ref(false);
+const statusFilter = ref("all");
+const keyword = ref("");
+const selected = ref<LogItem | null>(null);
+
+const filtered = computed(() => {
+  const q = keyword.value.trim().toLowerCase();
+  return logs.value.filter((item) => {
+    if (statusFilter.value !== "all" && item.status !== statusFilter.value) return false;
+    if (!q) return true;
+    return (item.query ?? "").toLowerCase().includes(q) || item.requestId.toLowerCase().includes(q);
+  });
+});
+
+function statusTone(status: LogItem["status"]) {
+  if (status === "success") return "ok" as const;
+  if (status === "partial" || status === "empty") return "warn" as const;
+  return "danger" as const;
 }
-function strategyLabel(strategy: string) {
-  return t(strategyLabels[strategy] ?? strategy);
-}
-const logs = ref<SearchLog[]>([]);
-const audit = ref<AuditLog[]>([]);
-const tab = ref("search");
-const selected = ref<SearchLog | null>(null);
+
 async function load() {
+  loading.value = true;
   try {
-    [logs.value, audit.value] = await Promise.all([
-      request<{ logs: SearchLog[] }>("/api/admin/v1/search-logs?limit=200").then(
-        (response) => response.logs
-      ),
-      request<{ logs: AuditLog[] }>("/api/admin/v1/audit-logs?limit=200").then(
-        (response) => response.logs
-      )
-    ]);
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : t("日志加载失败"));
+    const res = await request<{ logs: LogItem[] }>("/api/admin/v1/logs?limit=150");
+    logs.value = res.logs;
+  } finally {
+    loading.value = false;
   }
 }
+
 onMounted(load);
 </script>
 
 <template>
-  <section class="page-section">
-    <div class="toolbar">
-      <div>
-        <p class="eyebrow">{{ t("可追溯性") }}</p>
-        <h2>{{ t("搜索历史与审计日志") }}</h2>
+  <div class="card stack-md">
+    <div class="card-header" style="margin-bottom: 0">
+      <div class="row-inline">
+        <el-input
+          v-model="keyword"
+          placeholder="搜索关键词或 Request ID..."
+          clearable
+          style="width: 240px"
+        />
+        <el-select v-model="statusFilter" style="width: 130px">
+          <el-option label="全部状态" value="all" />
+          <el-option label="成功 (success)" value="success" />
+          <el-option label="部分 (partial)" value="partial" />
+          <el-option label="空结果 (empty)" value="empty" />
+          <el-option label="失败 (error)" value="error" />
+        </el-select>
       </div>
-      <el-button @click="load">{{ t("刷新") }}</el-button>
+      <el-button size="small" @click="load">
+        <AppIcon name="refresh" :size="14" style="margin-right: 5px" />
+        刷新
+      </el-button>
     </div>
-    <article class="panel">
-      <el-tabs v-model="tab">
-        <el-tab-pane :label="t('搜索历史')" name="search">
-          <el-table :data="logs" size="small" @row-click="selected = $event">
-            <el-table-column :label="t('时间')" width="175"
-              ><template #default="{ row }">{{
-                new Date(row.created_at).toLocaleString(dateLocale)
-              }}</template></el-table-column
-            >
-            <el-table-column
-              prop="query_text"
-              :label="t('查询词')"
-              min-width="220"
-              show-overflow-tooltip
-            />
-            <el-table-column :label="t('策略')" width="95"
-              ><template #default="{ row }">{{
-                strategyLabel(row.strategy)
-              }}</template></el-table-column
-            >
-            <el-table-column :label="t('状态')" width="90"
-              ><template #default="{ row }">{{
-                statusLabel(row.status)
-              }}</template></el-table-column
-            >
-            <el-table-column prop="result_count" :label="t('结果数')" width="80" />
-            <el-table-column prop="deduplicated_count" :label="t('去重数')" width="85" />
-            <el-table-column prop="latency_ms" :label="t('延迟')" width="90" />
-            <el-table-column :label="t('缓存')" width="70"
-              ><template #default="{ row }">{{
-                row.cache_hit ? t("命中") : t("未命中")
-              }}</template></el-table-column
-            >
-            <el-table-column prop="error_type" :label="t('错误')" width="130" />
-          </el-table>
-        </el-tab-pane>
-        <el-tab-pane :label="t('审计日志')" name="audit">
-          <el-table :data="audit" size="small">
-            <el-table-column :label="t('时间')" width="175"
-              ><template #default="{ row }">{{
-                new Date(row.created_at).toLocaleString(dateLocale)
-              }}</template></el-table-column
-            >
-            <el-table-column prop="action" :label="t('操作')" min-width="180" />
-            <el-table-column prop="resource_type" :label="t('资源类型')" width="150" />
-            <el-table-column
-              prop="resource_id"
-              :label="t('资源 ID')"
-              min-width="190"
-              show-overflow-tooltip
-            />
-            <el-table-column prop="ip_address" label="IP" width="130" />
-            <el-table-column :label="t('元数据')"
-              ><template #default="{ row }"
-                ><span class="mono">{{ JSON.stringify(row.metadata) }}</span></template
-              ></el-table-column
-            >
-          </el-table>
-        </el-tab-pane>
-      </el-tabs>
-    </article>
-    <el-drawer v-model="selected" :title="t('搜索请求详情')" size="min(520px, 94vw)">
-      <pre v-if="selected" class="mono">{{ JSON.stringify(selected, null, 2) }}</pre>
-    </el-drawer>
-  </section>
+
+    <el-table v-loading="loading" :data="filtered" @row-click="(row: LogItem) => (selected = row)" style="cursor: pointer">
+      <el-table-column label="时间" width="170" class-name="num">
+        <template #default="{ row }">{{ new Date(row.createdAt).toLocaleString() }}</template>
+      </el-table-column>
+      <el-table-column prop="query" label="查询" min-width="200" show-overflow-tooltip />
+      <el-table-column label="状态" width="100">
+        <template #default="{ row }">
+          <StatusBadge :tone="statusTone(row.status)" :label="row.status" />
+        </template>
+      </el-table-column>
+      <el-table-column prop="strategy" label="策略" width="90" />
+      <el-table-column label="渠道" min-width="130">
+        <template #default="{ row }">{{ row.providersUsed.join(", ") || "-" }}</template>
+      </el-table-column>
+      <el-table-column prop="resultCount" label="结果" width="75" class-name="num" />
+      <el-table-column label="来源" width="85">
+        <template #default="{ row }">{{ row.cacheHit ? "缓存" : "实时" }}</template>
+      </el-table-column>
+      <el-table-column label="耗时" width="90" class-name="num">
+        <template #default="{ row }">{{ row.latencyMs }}ms</template>
+      </el-table-column>
+    </el-table>
+  </div>
+
+  <el-drawer :model-value="Boolean(selected)" title="请求执行详情" size="520px" @close="selected = null">
+    <div v-if="selected" class="stack-md">
+      <div class="card stack-sm">
+        <div class="muted mono" style="font-size: 12px">{{ selected.requestId }}</div>
+        <div style="font-weight: 600; font-size: 15px">{{ selected.query ?? "(未记录查询文本)" }}</div>
+        <div class="row-inline">
+          <StatusBadge :tone="statusTone(selected.status)" :label="selected.status" />
+          <span class="cap-chip">{{ selected.strategy }}</span>
+          <span class="cap-chip">{{ selected.intent }}</span>
+          <span class="muted num" style="font-size: 12.5px">{{ selected.latencyMs }}ms</span>
+        </div>
+        <div v-if="selected.errorCode" style="color: var(--danger); font-size: 12.5px">
+          错误码：{{ selected.errorCode }}
+        </div>
+      </div>
+
+      <div class="stack-sm">
+        <strong style="font-size: 13.5px">渠道尝试链路 (Attempts)</strong>
+        <el-table :data="selected.attempts" size="small" border>
+          <el-table-column prop="provider" label="渠道" width="100" />
+          <el-table-column prop="status" label="状态" width="90" />
+          <el-table-column prop="latencyMs" label="耗时(ms)" width="85" class-name="num" />
+          <el-table-column prop="resultCount" label="结果" width="65" class-name="num" />
+          <el-table-column label="报错">
+            <template #default="{ row }">
+              {{ row.errorCode ? `${row.errorCode}: ${row.errorMessage ?? ""}` : "-" }}
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </div>
+  </el-drawer>
 </template>

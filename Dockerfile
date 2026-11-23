@@ -8,7 +8,6 @@ WORKDIR /app
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml mise.toml tsconfig.base.json ./
 COPY apps ./apps
-COPY packages ./packages
 RUN pnpm install --frozen-lockfile
 RUN pnpm --filter @searchhub/web build
 
@@ -21,7 +20,6 @@ RUN npm install --global pnpm@12.18.0
 WORKDIR /app
 
 COPY --from=build /app /app
-COPY migrations ./migrations
 COPY scripts ./scripts
 RUN mkdir -p /app/data /app/logs && chown -R node:node /app
 USER node

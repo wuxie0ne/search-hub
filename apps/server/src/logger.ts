@@ -1,33 +1,14 @@
-import pino, { type LoggerOptions } from "pino";
+import pino, { type Logger } from "pino";
 
-import type { AppConfig } from "./config.js";
-
-export function createLogger(config: AppConfig) {
-  const options: LoggerOptions = {
-    level: config.LOG_LEVEL,
-    redact: {
-      censor: "[REDACTED]",
-      paths: [
-        "req.headers.authorization",
-        "req.headers.cookie",
-        "password",
-        "*.password",
-        "*.credential",
-        "*.credentialSecret",
-        "*.apiKey",
-        "*.token"
-      ]
-    }
-  };
+export function createLogger(level: string, destination: "stdout" | "stderr" = "stdout"): Logger {
   return pino(
-    config.APP_ENV === "development"
-      ? {
-          ...options,
-          transport: {
-            target: "pino-pretty",
-            options: { colorize: true, translateTime: "SYS:standard" }
-          }
-        }
-      : options
+    {
+      level,
+      redact: {
+        paths: ["req.headers.authorization", "req.headers.cookie", "secret", "token", "password"],
+        censor: "[REDACTED]"
+      }
+    },
+    destination === "stderr" ? pino.destination(2) : undefined
   );
 }

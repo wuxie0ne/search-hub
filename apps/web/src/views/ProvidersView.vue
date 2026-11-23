@@ -1,313 +1,373 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { useRouter } from "vue-router";
 import { request } from "@/api";
-import { t } from "@/i18n";
+import AppIcon from "@/components/AppIcon.vue";
+import StatusBadge from "@/components/StatusBadge.vue";
 
-interface Provider {
-  instanceId: string;
-  code: string;
+interface ProviderItem {
+  id: string;
   name: string;
+  description: string;
+  credentialMode: "required" | "optional";
+  capabilities: string[];
+  website: string;
+  defaultEndpoint: string;
   enabled: boolean;
   priority: number;
   weight: number;
-  baseUrl?: string;
+  baseUrl: string | null;
   timeoutMs: number;
-  maxRetries: number;
-  capabilities: string[];
-  implementation_status: string;
-  credential_mode: string;
-  protocol: string;
-  credential_count: number;
-  available_credentials: number;
-  adapter_available: boolean;
-  max_results: number;
+  circuitState: string;
+  credentialCount: number;
+  activeCredentialCount: number;
 }
-const router = useRouter();
-const providers = ref<Provider[]>([]);
+
+interface CredentialItem {
+  id: string;
+  providerCode: string;
+  alias: string;
+  status: "active" | "cooldown" | "exhausted" | "invalid" | "disabled";
+  weight: number;
+  rpmLimit: number | null;
+  maxConcurrency: number;
+  totalRequests: number;
+  totalFailures: number;
+  lastError: string | null;
+  inflight: number;
+  rpmUsed: number;
+}
+
+const providers = ref<ProviderItem[]>([]);
 const loading = ref(false);
-const testing = ref<string | null>(null);
-const filter = ref("");
-const editVisible = ref(false);
-const editing = ref<Provider | null>(null);
-const editForm = reactive({
-  enabled: false,
-  priority: 100,
-  weight: 1,
-  customEndpoint: "",
-  timeout_ms: 10000,
-  max_retries: 1
-});
-const customEndpoint = computed({
-  get: () => editForm.customEndpoint,
-  set: (value: string) => {
-    editForm.customEndpoint = value;
-  }
-});
 
-const implementationLabels: Record<string, string> = {
-  planned: "待实现",
-  implemented: "已实现",
-  simulated: "模拟验证",
-  live_verified: "真实验证",
-  degraded: "服务降级",
-  deprecated: "已弃用"
-};
-const credentialModeLabels: Record<string, string> = {
-  required: "必需密钥",
-  optional: "可选密钥",
-  anonymous_only: "匿名访问"
-};
-const capabilityLabels: Record<string, string> = {
-  web_search: "网页搜索",
-  news_search: "新闻搜索",
-  academic_search: "学术搜索",
-  image_search: "图片搜索",
-  shopping_search: "购物搜索",
-  maps_search: "地图搜索",
-  extract: "网页提取",
-  crawl: "网页爬取",
-  research: "深度研究"
-};
-function implementationLabel(status: string) {
-  return t(implementationLabels[status] ?? status);
-}
-function credentialModeLabel(mode: string) {
-  return t(credentialModeLabels[mode] ?? mode);
-}
-function capabilityLabel(capability: string) {
-  return t(capabilityLabels[capability] ?? capability);
-}
+const settingsOpen = ref(false);
+const editingProvider = ref<ProviderItem | null>(null);
+const providerForm = ref({ priority: 100, weight: 1, timeoutMs: 10000, baseUrl: "" });
 
-const statusFilter = ref("all");
-const filtered = computed(() =>
-  providers.value.filter((provider) => {
-    const searchableCapabilities = provider.capabilities.map(capabilityLabel).join(" ");
-    const text = `${provider.name} ${provider.code} ${searchableCapabilities}`.toLowerCase();
-    return (
-      text.includes(filter.value.toLowerCase()) &&
-      (statusFilter.value === "all" ||
-        (statusFilter.value === "enabled" ? provider.enabled : !provider.enabled))
-    );
-  })
+const drawerOpen = ref(false);
+const activeProvider = ref<ProviderItem | null>(null);
+const settingsTitle = computed(() => `${editingProvider.value?.name ?? ""} · 参数设置`);
+const baseUrlLabel = computed(
+  () => `自定义 Endpoint（留空使用默认：${editingProvider.value?.defaultEndpoint ?? ""}）`
 );
+const drawerTitle = computed(() => `${activeProvider.value?.name ?? ""} · Key 池管理`);
+const credentials = ref<CredentialItem[]>([]);
+const credLoading = ref(false);
+const testingId = ref<string | null>(null);
+const testingAnonymousCode = ref<string | null>(null);
+const showAdvanced = ref(false);
 
-async function load() {
+const keyForm = ref({
+  alias: "",
+  secret: "",
+  weight: 1,
+  rpmLimit: null as number | null,
+  maxConcurrency: 2
+});
+
+function statusTone(status: string) {
+  if (status === "active") return "ok" as const;
+  if (status === "cooldown") return "warn" as const;
+  if (status === "invalid" || status === "exhausted") return "danger" as const;
+  return "muted" as const;
+}
+
+async function loadProviders() {
   loading.value = true;
   try {
-    providers.value = (
-      await request<{ providers: Provider[] }>("/api/admin/v1/providers")
-    ).providers;
+    const res = await request<{ providers: ProviderItem[] }>("/api/admin/v1/providers");
+    providers.value = res.providers;
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : t("渠道加载失败"));
+    ElMessage.error(error instanceof Error ? error.message : "加载渠道失败");
   } finally {
     loading.value = false;
   }
 }
-function openCredentialCreate(provider: Provider) {
-  void router.push({
-    name: "credentials",
-    query: { provider: provider.instanceId, addKey: "1" }
-  });
-}
-function openEdit(provider: Provider) {
-  editing.value = provider;
-  Object.assign(editForm, {
-    enabled: provider.enabled,
-    priority: provider.priority,
-    weight: provider.weight,
-    customEndpoint: provider.baseUrl ?? "",
-    timeout_ms: provider.timeoutMs,
-    max_retries: provider.maxRetries
-  });
-  editVisible.value = true;
-}
-async function save() {
-  if (!editing.value) return;
+
+async function toggleEnabled(row: ProviderItem, enabled: boolean) {
   try {
-    await request(`/api/admin/v1/providers/${editing.value.instanceId}`, {
+    await request(`/api/admin/v1/providers/${row.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled })
+    });
+    ElMessage.success(`${row.name} 已${enabled ? "启用" : "停用"}`);
+    await loadProviders();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "更新失败");
+    await loadProviders();
+  }
+}
+
+function openSettings(row: ProviderItem) {
+  editingProvider.value = row;
+  providerForm.value.priority = row.priority;
+  providerForm.value.weight = row.weight;
+  providerForm.value.timeoutMs = row.timeoutMs;
+  providerForm.value.baseUrl = row.baseUrl ?? "";
+  settingsOpen.value = true;
+}
+
+async function saveProviderSettings() {
+  if (!editingProvider.value) return;
+  try {
+    await request(`/api/admin/v1/providers/${editingProvider.value.id}`, {
       method: "PATCH",
       body: JSON.stringify({
-        enabled: editForm.enabled,
-        priority: editForm.priority,
-        weight: editForm.weight,
-        base_url: editForm.customEndpoint.trim() || null,
-        timeout_ms: editForm.timeout_ms,
-        max_retries: editForm.max_retries
+        priority: providerForm.value.priority,
+        weight: providerForm.value.weight,
+        timeoutMs: providerForm.value.timeoutMs,
+        baseUrl: providerForm.value.baseUrl.trim() || null
       })
     });
-    editVisible.value = false;
-    ElMessage.success(t("渠道设置已保存"));
-    await load();
+    settingsOpen.value = false;
+    ElMessage.success("渠道参数已保存");
+    await loadProviders();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : t("保存失败"));
+    ElMessage.error(error instanceof Error ? error.message : "保存失败");
   }
 }
-async function toggle(provider: Provider) {
+
+async function openKeys(row: ProviderItem) {
+  activeProvider.value = row;
+  drawerOpen.value = true;
+  await loadCredentials(row.id);
+}
+
+async function loadCredentials(code: string) {
+  credLoading.value = true;
   try {
-    await request(`/api/admin/v1/providers/${provider.instanceId}`, {
-      method: "PATCH",
-      body: JSON.stringify({ enabled: !provider.enabled })
-    });
-    await load();
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : t("更新失败"));
+    const res = await request<{ credentials: CredentialItem[] }>(
+      `/api/admin/v1/credentials?provider=${encodeURIComponent(code)}`
+    );
+    credentials.value = res.credentials;
+  } finally {
+    credLoading.value = false;
   }
 }
-async function testProvider(provider: Provider) {
-  if (!provider.adapter_available) {
-    ElMessage.warning(t("该渠道尚未实现适配器。"));
-    return;
-  }
+
+async function addCredential() {
+  if (!activeProvider.value || !keyForm.value.secret.trim()) return;
   try {
-    await ElMessageBox.confirm(t("此操作会调用真实搜索接口并可能消耗额度。"), t("测试渠道"), {
-      type: "warning"
+    await request(`/api/admin/v1/providers/${activeProvider.value.id}/credentials`, {
+      method: "POST",
+      body: JSON.stringify({
+        ...(keyForm.value.alias.trim() ? { alias: keyForm.value.alias.trim() } : {}),
+        secret: keyForm.value.secret.trim(),
+        weight: keyForm.value.weight,
+        rpmLimit: keyForm.value.rpmLimit,
+        maxConcurrency: keyForm.value.maxConcurrency
+      })
     });
-  } catch {
-    return;
+    keyForm.value.alias = "";
+    keyForm.value.secret = "";
+    ElMessage.success("API Key 已添加");
+    await Promise.all([loadCredentials(activeProvider.value.id), loadProviders()]);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "添加失败");
   }
-  testing.value = provider.code;
+}
+
+async function testAnonymous(code: string, name: string) {
+  testingAnonymousCode.value = code;
   try {
-    const result = await request<{ result_count: number }>(
-      `/api/admin/v1/providers/${provider.instanceId}/test`,
+    const res = await request<{ ok: boolean; latencyMs: number; resultCount: number }>(
+      `/api/admin/v1/providers/${code}/test`,
       { method: "POST" }
     );
-    ElMessage.success(t("渠道测试返回 {count} 条结果", { count: result.result_count }));
+    ElMessage.success(`${name} 匿名测活成功：${res.latencyMs}ms，返回 ${res.resultCount} 条结果`);
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : t("渠道测试失败"));
+    ElMessage.error(error instanceof Error ? error.message : "匿名测活失败");
   } finally {
-    testing.value = null;
+    testingAnonymousCode.value = null;
   }
 }
-function statusType(status: string) {
-  return status === "live_verified"
-    ? "success"
-    : status === "simulated" || status === "implemented"
-      ? "warning"
-      : "info";
+
+async function testCredential(cred: CredentialItem) {
+  testingId.value = cred.id;
+  try {
+    const res = await request<{ ok: boolean; latencyMs: number; resultCount: number }>(
+      `/api/admin/v1/credentials/${cred.id}/test`,
+      { method: "POST" }
+    );
+    ElMessage.success(`测活成功：${res.latencyMs}ms，返回 ${res.resultCount} 条结果`);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "测活失败");
+  } finally {
+    testingId.value = null;
+    if (activeProvider.value) {
+      await Promise.all([loadCredentials(activeProvider.value.id), loadProviders()]);
+    }
+  }
 }
-onMounted(load);
+
+async function toggleCredentialStatus(cred: CredentialItem) {
+  const status = cred.status === "active" ? "disabled" : "active";
+  await request(`/api/admin/v1/credentials/${cred.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ status })
+  });
+  if (activeProvider.value) {
+    await Promise.all([loadCredentials(activeProvider.value.id), loadProviders()]);
+  }
+}
+
+async function deleteCredential(cred: CredentialItem) {
+  await ElMessageBox.confirm(`确认删除凭据 "${cred.alias}"？`, "删除确认", { type: "warning" });
+  await request(`/api/admin/v1/credentials/${cred.id}`, { method: "DELETE" });
+  ElMessage.success("凭据已删除");
+  if (activeProvider.value) {
+    await Promise.all([loadCredentials(activeProvider.value.id), loadProviders()]);
+  }
+}
+
+onMounted(loadProviders);
 </script>
 
 <template>
-  <section class="page-section" v-loading="loading">
-    <div class="toolbar">
+  <div>
+    <div v-loading="loading" class="card stack-md">
+    <div class="card-header" style="margin-bottom: 0">
       <div>
-        <p class="eyebrow">{{ t("渠道目录") }}</p>
-        <h2>{{ t("搜索渠道") }}</h2>
+        <h2 class="card-title">已集成搜索渠道（{{ providers.length }}）</h2>
+        <p class="card-desc">配置渠道开关、路由优先级，并在 Key 池中添加与测活 API 密钥。</p>
       </div>
-      <div style="display: flex; gap: 10px; flex-wrap: wrap">
-        <el-input
-          v-model="filter"
-          :placeholder="t('搜索渠道或能力')"
-          clearable
-          style="width: 260px"
-        />
-        <el-select v-model="statusFilter" style="width: 130px"
-          ><el-option :label="t('全部状态')" value="all" /><el-option
-            :label="t('已启用')"
-            value="enabled" /><el-option :label="t('已停用')" value="disabled"
-        /></el-select>
-        <el-button @click="load">{{ t("刷新") }}</el-button>
+      <el-button size="small" @click="loadProviders">
+        <AppIcon name="refresh" :size="14" style="margin-right: 5px" />
+        刷新
+      </el-button>
+    </div>
+
+    <div class="stack-sm">
+      <div v-for="p in providers" :key="p.id" class="provider-row">
+        <div class="stack-sm" style="gap: 6px; min-width: 0">
+          <div class="row-inline" style="gap: 8px">
+            <strong style="font-size: 14.5px">{{ p.name }}</strong>
+            <StatusBadge
+              v-if="p.credentialMode === 'optional'"
+              tone="info"
+              label="支持免 Key 匿名"
+            />
+            <StatusBadge
+              :tone="p.circuitState === 'closed' ? 'ok' : 'danger'"
+              :label="p.circuitState === 'closed' ? '正常' : '熔断'"
+            />
+            <span class="muted num" style="font-size: 12px">
+              优先级 {{ p.priority }} · 超时 {{ p.timeoutMs }}ms
+            </span>
+          </div>
+          <div class="muted" style="font-size: 12.5px">{{ p.description }}</div>
+          <div class="row-inline" style="gap: 6px">
+            <span v-for="cap in p.capabilities" :key="cap" class="cap-chip">{{ cap }}</span>
+          </div>
+        </div>
+
+        <div class="row-inline" style="gap: 12px; flex-shrink: 0">
+          <div style="text-align: right; font-size: 12.5px" class="num">
+            <template v-if="p.credentialMode === 'optional' && p.credentialCount === 0">
+              <div style="font-weight: 600; color: var(--info)">免 Key 匿名</div>
+              <div class="muted" style="font-size: 11px">可直接启用</div>
+            </template>
+            <template v-else>
+              <div style="font-weight: 600">{{ p.activeCredentialCount }} / {{ p.credentialCount }}</div>
+              <div class="muted" style="font-size: 11px">可用 Key</div>
+            </template>
+          </div>
+          <el-switch :model-value="p.enabled" @change="(v: boolean) => toggleEnabled(p, v)" />
+          <el-button
+            v-if="p.credentialMode === 'optional'"
+            size="small"
+            :loading="testingAnonymousCode === p.id"
+            @click="testAnonymous(p.id, p.name)"
+          >
+            匿名测活
+          </el-button>
+          <el-button size="small" @click="openSettings(p)">
+            <AppIcon name="sliders" :size="14" style="margin-right: 4px" />
+            参数
+          </el-button>
+          <el-button size="small" type="primary" plain @click="openKeys(p)">
+            <AppIcon name="key" :size="14" style="margin-right: 4px" />
+            Key 池
+          </el-button>
+        </div>
       </div>
     </div>
-    <article class="panel">
-      <el-table
-        :data="filtered"
-        row-key="instanceId"
-        size="small"
-        :default-sort="{ prop: 'priority', order: 'ascending' }"
-      >
-        <el-table-column prop="name" :label="t('渠道')" min-width="150" sortable>
-          <template #default="{ row }"
-            ><strong>{{ row.name }}</strong
-            ><br /><span class="mono">{{ row.code }}</span></template
-          >
-        </el-table-column>
-        <el-table-column prop="enabled" :label="t('启用')" width="90" sortable
-          ><template #default="{ row }"
-            ><el-switch :model-value="row.enabled" @change="toggle(row)" /></template
-        ></el-table-column>
-        <el-table-column prop="implementation_status" :label="t('适配器')" width="120" sortable
-          ><template #default="{ row }"
-            ><el-tag size="small" :type="statusType(row.implementation_status)">{{
-              implementationLabel(row.implementation_status)
-            }}</el-tag></template
-          ></el-table-column
-        >
-        <el-table-column prop="credential_mode" :label="t('认证方式')" width="105" sortable
-          ><template #default="{ row }">{{
-            credentialModeLabel(row.credential_mode)
-          }}</template></el-table-column
-        >
-        <el-table-column prop="available_credentials" :label="t('可用 Key')" width="95" sortable
-          ><template #default="{ row }"
-            >{{ row.available_credentials }} / {{ row.credential_count }}</template
-          ></el-table-column
-        >
-        <el-table-column prop="priority" :label="t('优先级')" width="80" sortable />
-        <el-table-column prop="weight" :label="t('权重')" width="75" sortable />
-        <el-table-column :label="t('能力')" min-width="230"
-          ><template #default="{ row }"
-            ><div style="display: flex; gap: 4px; flex-wrap: wrap">
-              <el-tag v-for="cap in row.capabilities" :key="cap" size="small" effect="plain">{{
-                capabilityLabel(cap)
-              }}</el-tag>
-            </div></template
-          ></el-table-column
-        >
-        <el-table-column :label="t('操作')" width="245" fixed="right"
-          ><template #default="{ row }"
-            ><el-button link type="primary" @click="openEdit(row)">{{ t("配置") }}</el-button
-            ><el-button
-              v-if="row.credential_mode !== 'anonymous_only'"
-              link
-              type="primary"
-              @click="openCredentialCreate(row)"
-              >{{ t("添加 Key") }}</el-button
-            ><el-button
-              link
-              :loading="testing === row.code"
-              :disabled="!row.adapter_available"
-              @click="testProvider(row)"
-              >{{ t("测试") }}</el-button
-            ></template
-          ></el-table-column
-        >
-      </el-table>
-    </article>
-    <el-dialog
-      v-model="editVisible"
-      :title="t('配置 {name}', { name: editing?.name ?? '' })"
-      width="min(620px, 94vw)"
-    >
-      <el-form label-position="top">
-        <div class="form-grid">
-          <el-form-item :label="t('启用')"><el-switch v-model="editForm.enabled" /></el-form-item>
-          <el-form-item :label="t('优先级（数值越小越优先）')"
-            ><el-input-number v-model="editForm.priority" :min="0" :max="10000"
-          /></el-form-item>
-          <el-form-item :label="t('权重')"
-            ><el-input-number v-model="editForm.weight" :min="1" :max="1000"
-          /></el-form-item>
-          <el-form-item :label="t('超时时间（毫秒）')"
-            ><el-input-number v-model="editForm.timeout_ms" :min="500" :max="120000" :step="500"
-          /></el-form-item>
-          <el-form-item :label="t('单个 Key 最大重试次数')"
-            ><el-input-number v-model="editForm.max_retries" :min="0" :max="3"
-          /></el-form-item>
-          <el-form-item :label="t('自定义接口地址')" class="wide"
-            ><el-input
-              v-model="customEndpoint"
-              placeholder="https://provider.example/full/endpoint"
-          /></el-form-item>
+  </div>
+
+  <el-dialog v-model="settingsOpen" :title="settingsTitle" width="440px">
+    <el-form label-position="top">
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px">
+        <el-form-item label="路由优先级（越小越优先）">
+          <el-input-number v-model="providerForm.priority" :min="0" :max="1000" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="单次超时 (ms)">
+          <el-input-number v-model="providerForm.timeoutMs" :min="500" :max="60000" :step="500" style="width: 100%" />
+        </el-form-item>
+      </div>
+      <el-form-item :label="baseUrlLabel">
+        <el-input v-model="providerForm.baseUrl" placeholder="https://..." />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="settingsOpen = false">取消</el-button>
+      <el-button type="primary" @click="saveProviderSettings">保存</el-button>
+    </template>
+  </el-dialog>
+
+  <el-drawer v-model="drawerOpen" :title="drawerTitle" size="640px">
+    <div class="stack-md">
+      <el-alert
+        v-if="activeProvider?.credentialMode === 'optional'"
+        type="info"
+        :closable="false"
+        show-icon
+        title="该渠道支持免 Key 匿名搜索"
+        description="即使不添加任何 API Key，启用渠道后也可直接匿名调用；配置 Key 后将优先使用您的 Key 以获得更高配额与稳定性。"
+      />
+      <form class="card stack-sm" @submit.prevent="addCredential">
+        <div class="row-inline" style="justify-content: space-between">
+          <strong style="font-size: 13.5px">添加 API Key</strong>
+          <el-button link size="small" @click="showAdvanced = !showAdvanced">
+            {{ showAdvanced ? "收起高级参数" : "高级参数（权重/并发/RPM）" }}
+          </el-button>
         </div>
-      </el-form>
-      <template #footer
-        ><el-button @click="editVisible = false">{{ t("取消") }}</el-button
-        ><el-button type="primary" @click="save">{{ t("保存设置") }}</el-button></template
-      >
-    </el-dialog>
-  </section>
+        <div style="display: grid; grid-template-columns: 160px 1fr auto; gap: 8px">
+          <el-input v-model="keyForm.alias" placeholder="别名（可选）" />
+          <el-input v-model="keyForm.secret" type="password" show-password placeholder="粘贴 API Key *" />
+          <el-button native-type="submit" type="primary">添加</el-button>
+        </div>
+        <div v-if="showAdvanced" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px">
+          <el-input-number v-model="keyForm.weight" :min="1" :max="100" placeholder="权重" />
+          <el-input-number v-model="keyForm.maxConcurrency" :min="1" :max="100" placeholder="最大并发" />
+          <el-input-number v-model="keyForm.rpmLimit" :min="1" placeholder="RPM 限制" />
+        </div>
+      </form>
+
+      <el-table v-loading="credLoading" :data="credentials" size="small">
+        <el-table-column prop="alias" label="别名" min-width="110" />
+        <el-table-column label="状态" width="95">
+          <template #default="{ row }">
+            <StatusBadge :tone="statusTone(row.status)" :label="row.status" />
+          </template>
+        </el-table-column>
+        <el-table-column label="请求 / 失败" width="95" class-name="num">
+          <template #default="{ row }">{{ row.totalRequests }} / {{ row.totalFailures }}</template>
+        </el-table-column>
+        <el-table-column prop="lastError" label="最近报错" min-width="120" show-overflow-tooltip />
+        <el-table-column label="操作" width="185" align="right">
+          <template #default="{ row }">
+            <el-button size="small" :loading="testingId === row.id" @click="testCredential(row)">
+              测活
+            </el-button>
+            <el-button size="small" @click="toggleCredentialStatus(row)">
+              {{ row.status === "active" ? "停用" : "启用" }}
+            </el-button>
+            <el-button size="small" type="danger" text @click="deleteCredential(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+  </el-drawer>
+  </div>
 </template>
