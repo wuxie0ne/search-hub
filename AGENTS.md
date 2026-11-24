@@ -1,0 +1,67 @@
+# SearchHub — Maintainer & Agent Guide
+
+SearchHub is a self-hosted AI search gateway and MCP server (`apps/server` + `apps/web`). It unifies 16 search providers behind a single REST + MCP interface with a Key Pool, hedged/fallback routing, RRF fusion, SSRF-safe Markdown page fetching, and a Vue 3 operations console.
+
+## Design Philosophy (Lessons from v0.1 Refactor)
+
+1. **Pragmatic Monolith, Zero Premature Splitting**:
+   - Keep everything in `apps/server` and `apps/web`. Never split single-process domain logic into micro-packages (`packages/*`) or add build-order friction.
+   - Keep routes and modules focused (~100–250 lines). No 1,000-line God files.
+2. **Quality Over Catalog Vanity**:
+   - Only add providers with real, verified API behavior. Never pad the catalog with unverified "simulated" placeholders.
+   - Treat keyless/anonymous-capable providers (`credentialMode: "optional"`) as first-class citizens: support standalone anonymous testing (`POST /providers/:code/test`) and clear UI badges instead of showing `0 / 0 Keys`.
+3. **Balance Speed × Quality × Agent Token Cost**:
+   - **Sweet-spot snippets by default**: `includeContent` defaults to `false` so `search_web` doesn't blow up LLM context windows, while still returning rich enough highlights (e.g., Exa `numSentences: 5, highlightsPerUrl: 2`, Tavily snippet without `raw_content`) to answer most lookups in one hop.
+   - **Clean Markdown for deep reads**: `fetch_url` / `fetch_many` use `@mozilla/readability` + `linkedom` + `cheerio` + `turndown` (GFM) to strip nav/footer/attributes while preserving headings, links, and fenced code blocks.
+   - **Hedged `auto` + Zero-Key Fallback**: `auto` uses intent-aware ordering + `2.5s` soft-timeout parallel fusion, and cascades to remaining enabled fallback routes (e.g., keyless `duckduckgo` or anonymous mode) if primary keys hit quota/rate limits.
+4. **Concise, High-Craft Operations UI**:
+   - Keep `apps/web` focused on high-frequency workflows (Overview & Integration Snippets, Providers & Key Pool Drawer, Search Workbench with Execution Trace, API Tokens, Request Logs with Attempt Drawer, Settings). Avoid redundant pages, heavy custom i18n dictionaries, or inline table inputs.
+
+## Repository Layout
+
+```text
+apps/server/src/
+  core/        Domain schemas (camelCase), URL normalizer, RRF ranking
+  security/    AES-256-GCM SecretBox, Argon2id, SHA-256 tokens, SSRF-safe HTTP + Readability/Turndown Markdown
+  db/          Drizzle SQLite schema & idempotent DDL (WAL + foreign_keys)
+  providers/   base.ts, registry.ts, remote-mcp.ts, adapters/*.ts (1 file per provider)
+  keypool/     In-memory concurrency/RPM/quota coordinator + DB status lifecycle
+  router/      SearchRouter (auto hedged soft-timeout + fallback cascade, parallel RRF, circuit breaker, TTL cache)
+  app/         container.ts, search-service.ts (single boundary for REST/MCP/Playground), rate-limiter.ts, retention.ts
+  mcp/         Official @modelcontextprotocol/sdk server + Streamable HTTP session manager
+  http/        Hono routes split by domain (public, admin-auth, admin-providers, admin-tokens, admin-logs, app)
+  __tests__/   Vitest unit & integration tests (:memory: SQLite, mocked fetchers)
+apps/web/src/
+  styles/      tokens.css (Slate + Teal + Element Plus overrides) & layout.css
+  components/  AppIcon.vue, StatusBadge.vue
+  views/       LoginView, OverviewView, ProvidersView, SearchView, TokensView, LogsView, SettingsView
+scripts/       test-search-real.ts (local live comparison), env/backup helpers
+```
+
+## Implementation Rules & Hard-Won Pitfalls
+
+- **One file per provider**: Add adapters under `apps/server/src/providers/adapters/<id>.ts` and register in `registry.ts`. Always accept an injectable `fetcher` for offline unit tests and default to `requestPublicHttp` (`security/ssrf.ts`) in production.
+- **Single application boundary**: REST, MCP, and Admin Playground must all call `SearchService` and propagate `apiTokenId` / `allowedProviders` consistently.
+- **Consistent `camelCase` contracts**: All REST payloads, MCP schemas, and Web UI types use `camelCase`. Never mix `snake_case` in fallback branches.
+- **Real diagnostics in tests/checks**: Credential and anonymous test endpoints must measure real `latencyMs` and reuse `KeyPoolService` error classification (`401` invalid, `402` exhausted, `429`/`403` cooldown, `5xx`/timeout circuit only).
+- **Rate-limit windows**: Monthly token limits use `30 * 86_400_000` ms (not 365 days).
+- **Token security**: Store only SHA-256 hashes of API tokens (`api_tokens`); display plaintext once on creation. Never log or return decrypted provider secrets.
+- **Node 24 SSRF `lookup` quirk**: `net.connect` passes `{ all: true }` to custom `lookup`; `security/ssrf.ts` must return `[{ address, family }]` when `opts.all` is truthy.
+- **MCP `stdio` hygiene**: Log strictly to `stderr` in `apps/server/src/stdio.ts` so `stdout` stays pure JSON-RPC.
+- **Vue TypeScript (`vue-tsc`)**: Avoid complex inline template-literal attributes alongside `reactive()` `v-model` bindings; prefer `computed()` labels and `ref()` form objects where needed.
+
+## Verification Commands
+
+Always run these before committing changes:
+
+```bash
+pnpm typecheck
+pnpm test:unit
+pnpm --filter @searchhub/web build
+```
+
+Optional live benchmark against locally configured keys in `data/searchhub.db`:
+
+```bash
+pnpm exec tsx scripts/test-search-real.ts
+```
