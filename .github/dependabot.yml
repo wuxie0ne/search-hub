@@ -8,6 +8,10 @@ updates:
     groups:
       workspace-dependencies:
         patterns: ["*"]
+    ignore:
+      # vue-tsc@3.3.14 still resolves typescript/lib/tsc, which TypeScript 7 removed
+      - dependency-name: typescript
+        versions: [">=7.0.0"]
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions
     directory: /
