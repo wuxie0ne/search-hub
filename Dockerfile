@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM node:26.13.0-bookworm-slim AS build
+FROM node:26.13.1-bookworm-slim AS build
 
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
@@ -11,7 +11,7 @@ COPY apps ./apps
 RUN pnpm install --frozen-lockfile
 RUN pnpm --filter @searchhub/web build
 
-FROM node:26.13.0-bookworm-slim AS runtime
+FROM node:26.13.1-bookworm-slim AS runtime
 
 ENV NODE_ENV=production
 ENV PNPM_HOME=/pnpm
