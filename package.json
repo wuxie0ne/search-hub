@@ -22,13 +22,13 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "@types/better-sqlite3": "9.6.0",
     "@types/node": "26.6.6",
-    "@vitest/coverage-v8": "5.1.0",
-    "better-sqlite3": "13.1.1",
+    "@vitest/coverage-v8": "5.1.1",
+    "better-sqlite3": "13.2.0",
     "drizzle-orm": "0.45.4",
     "prettier": "3.10.1",
     "tsx": "4.23.15",
     "typescript": "5.9.3",
-    "vitest": "5.1.0"
+    "vitest": "5.1.1"
   },
   "dependencies": {
     "zod": "4.6.7"
