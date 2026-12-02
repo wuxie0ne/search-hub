@@ -40,7 +40,8 @@ function mapRows(rows: readonly unknown[]): ProviderResultItem[] {
     if (!r || !itemUrl) continue;
     const excerpts = asArray(r.excerpts)
       .filter((v): v is string => typeof v === "string")
-      .join("\n\n");
+      .join("\n\n")
+      .slice(0, 2_000);
     items.push({
       title: str(r.title) ?? itemUrl,
       url: itemUrl,

@@ -1,33 +1,119 @@
 import { describe, expect, it } from "vitest";
-import { normalizeProviderResults, normalizeUrl } from "../core/normalizer.js";
+import {
+  DEFAULT_SNIPPET_MAX_CHARS,
+  filterNegativeTerms,
+  normalizeProviderResults,
+  normalizeUrl,
+  parseInlineQueryOperators,
+  relaxBooleanQuery,
+  truncateSnippet
+} from "../core/normalizer.js";
 import { reciprocalRankFusion } from "../core/ranking.js";
 import { SecretBox } from "../security/crypto.js";
-import { htmlToCleanMarkdown, isBlockedIpAddress, validatePublicUrl } from "../security/ssrf.js";
+import { htmlToCleanMarkdown, isBlockedIpAddress, toGithubRawUrl, validatePublicUrl } from "../security/ssrf.js";
 
 describe("core normalizer & ranking", () => {
-  it("normalizes URLs and strips tracking parameters", () => {
+  it("normalizes URLs, strips www/trailing slashes/tracking params, and canonicalizes GitHub raw URLs", () => {
     expect(normalizeUrl("HTTPS://Example.COM:443/?utm_source=x&b=2&a=1#frag")).toBe(
       "https://example.com/?a=1&b=2"
     );
     expect(normalizeUrl("https://example.com/")).toBe("https://example.com");
+    expect(normalizeUrl("https://www.Example.com/docs/guide/")).toBe("https://example.com/docs/guide");
+    expect(normalizeUrl("https://github.com/org/repo/raw/refs/heads/main/README.md")).toBe(
+      "https://raw.githubusercontent.com/org/repo/main/README.md"
+    );
+    expect(normalizeUrl("https://raw.githubusercontent.com/org/repo/refs/heads/main/README.md")).toBe(
+      "https://raw.githubusercontent.com/org/repo/main/README.md"
+    );
     expect(normalizeUrl("ftp://example.com/file")).toBeNull();
   });
 
-  it("deduplicates and merges parallel results with RRF", () => {
+  it("truncates oversized snippets at natural boundaries", () => {
+    const longText = `${"word ".repeat(260)}tail`;
+    const truncated = truncateSnippet(longText);
+    expect(truncated.length).toBeLessThanOrEqual(DEFAULT_SNIPPET_MAX_CHARS + 3);
+    expect(truncated.endsWith("...")).toBe(true);
+    expect(normalizeProviderResults("exa", [{ title: "Doc", url: "https://a.dev", snippet: longText }])[0]?.snippet.length).toBeLessThanOrEqual(
+      DEFAULT_SNIPPET_MAX_CHARS + 3
+    );
+  });
+
+  it("deduplicates and merges parallel results with weighted RRF and lossless metadata", () => {
     const listA = normalizeProviderResults("tavily", [
-      { title: "A1", url: "https://a.dev/?utm_medium=web", snippet: "short" },
+      { title: "A1", url: "https://a.dev/?utm_medium=web", snippet: "short", publishedAt: "2026-12-01T00:00:00Z" },
       { title: "B1", url: "https://b.dev/post", snippet: "from tavily" }
     ]);
     const listB = normalizeProviderResults("exa", [
-      { title: "A2", url: "https://a.dev", snippet: "much longer snippet from exa" },
+      { title: "A2", url: "https://a.dev", snippet: "much longer snippet from exa", content: "full text" },
       { title: "C1", url: "https://c.dev", snippet: "only exa" }
     ]);
 
-    const { results, deduplicatedCount } = reciprocalRankFusion([listA, listB]);
+    const { results, deduplicatedCount } = reciprocalRankFusion([
+      { items: listA, weight: 1 },
+      { items: listB, weight: 2 }
+    ]);
     expect(deduplicatedCount).toBe(1);
     expect(results[0]?.normalizedUrl).toBe("https://a.dev");
     expect(results[0]?.providers).toEqual(["tavily", "exa"]);
     expect(results[0]?.snippet).toBe("much longer snippet from exa");
+    expect(results[0]?.publishedAt).toBe("2026-12-01T00:00:00Z");
+    expect(results[0]?.content).toBe("full text");
+    // C1 (weight 2, rank 2) should outrank B1 (weight 1, rank 2)
+    expect(results[1]?.normalizedUrl).toBe("https://c.dev");
+  });
+
+  it("applies freshness post-calibration and per-domain diversity cap", () => {
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    const list = normalizeProviderResults("tavily", [
+      { title: "Stale 2023", url: "https://seo.dev/1", snippet: "old", publishedAt: "2023-05-01T00:00:00Z" },
+      { title: "SEO 2", url: "https://seo.dev/2", snippet: "two", publishedAt: "2026-12-01T00:00:00Z" },
+      { title: "SEO 3", url: "https://seo.dev/3", snippet: "three", publishedAt: "2026-12-01T01:00:00Z" },
+      { title: "Undated", url: "https://undated.dev/p", snippet: "nodate" },
+      { title: "Fresh", url: "https://fresh.dev/p", snippet: "new", publishedAt: "2026-12-02T01:00:00Z" }
+    ]);
+
+    const { results } = reciprocalRankFusion([{ items: list, weight: 1 }], {
+      freshness: "week",
+      maxPerDomain: 2,
+      now
+    });
+
+    // Verified fresh items rank ahead of undated and stale items; seo.dev is capped to 2 in primary slice
+    const staleIdx = results.findIndex((r) => r.normalizedUrl === "https://seo.dev/1");
+    const freshIdx = results.findIndex((r) => r.normalizedUrl === "https://fresh.dev/p");
+    const undatedIdx = results.findIndex((r) => r.normalizedUrl === "https://undated.dev/p");
+    expect(freshIdx).toBeLessThan(undatedIdx);
+    expect(undatedIdx).toBeLessThan(staleIdx);
+    const firstThreeDomains = results.slice(0, 3).map((r) => new URL(r.url).hostname);
+    expect(firstThreeDomains.filter((d) => d === "seo.dev").length).toBeLessThanOrEqual(2);
+  });
+
+  it("parses inline site:/-site:/-term operators without treating negative error codes as exclusions", () => {
+    const repoSite = parseInlineQueryOperators("site:github.com/rinchao0721/Melodia");
+    expect(repoSite.includeDomains).toEqual(["github.com"]);
+    expect(repoSite.cleanedQuery).toBe("rinchao0721/Melodia");
+
+    const pureSite = parseInlineQueryOperators("site:docs.hono.dev -site:csdn.net Hono middleware");
+    expect(pureSite.includeDomains).toEqual(["docs.hono.dev"]);
+    expect(pureSite.excludeDomains).toEqual(["csdn.net"]);
+    expect(pureSite.cleanedQuery).toBe("Hono middleware");
+
+    const errAndNeg = parseInlineQueryOperators(
+      '"/api/radio/like" eapi 301 -460 "egoist/mygo" -mygo-cloudmusic'
+    );
+    expect(errAndNeg.negativeTerms).toEqual(["mygo-cloudmusic"]);
+    expect(errAndNeg.hasBooleanOrQuotes).toBe(true);
+    expect(relaxBooleanQuery('"NeteaseCloudMusicApi" "eapi" OR "weapi"')).toBe(
+      "NeteaseCloudMusicApi eapi weapi"
+    );
+
+    const items = normalizeProviderResults("tavily", [
+      { title: "mygo-cloudmusic", url: "https://github.com/egoist/mygo-cloudmusic", snippet: "music" },
+      { title: "mygo", url: "https://github.com/egoist/mygo", snippet: "go native ui" }
+    ]);
+    const filtered = filterNegativeTerms(items, errAndNeg.negativeTerms);
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0]?.url).toBe("https://github.com/egoist/mygo");
   });
 });
 
@@ -78,5 +164,38 @@ describe("security primitives", () => {
     expect(markdown).toContain("```ts");
     expect(markdown).toContain("const x = 1;");
     expect(markdown).not.toContain("Copyright 2026");
+  });
+
+  it("converts GitHub blob URLs to raw URLs and cleans VitePress/MkDocs/title edge cases", () => {
+    expect(toGithubRawUrl("https://github.com/drizzle-team/drizzle-orm/blob/main/README.md")).toBe(
+      "https://raw.githubusercontent.com/drizzle-team/drizzle-orm/main/README.md"
+    );
+    expect(toGithubRawUrl("https://github.com/honojs/hono/issues/2493")).toBeNull();
+
+    const viteMkdocsHtml = `
+      <html>
+        <head><meta property="og:title" content="Custom Response" /></head>
+        <body>
+          <main>
+            <article>
+              <h1>Custom Response</h1>
+              <h2>Section <a class="header-anchor" href="#section">\u200b</a></h2>
+              <img src="data:image/png;base64,AAA" alt="inline" />
+              <img src="https://github.com/org/repo/raw/main/dark.svg#gh-dark-mode-only" alt="" />
+              <div class="highlight language-python">
+                <pre><code>print("hello")</code></pre>
+              </div>
+            </article>
+          </main>
+        </body>
+      </html>
+    `;
+    const { title, markdown } = htmlToCleanMarkdown(viteMkdocsHtml, "https://vite.dev/guide/migration");
+    expect(title).toBe("Custom Response");
+    expect(markdown).not.toContain("\u200b");
+    expect(markdown).not.toContain("data:image/");
+    expect(markdown).not.toContain("#gh-dark-mode-only");
+    expect(markdown).toContain("```python");
+    expect(markdown).toContain('print("hello")');
   });
 });

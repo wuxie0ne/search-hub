@@ -19,6 +19,20 @@ run = "node scripts/generate-env.mjs"
 description = "Start the API, MCP server, and web development servers"
 run = "pnpm dev"
 
+[tasks.build]
+description = "Build the web console and server"
+run = "pnpm build"
+
+[tasks.start]
+description = "Start SearchHub in production mode (uses existing web build)"
+env = { APP_ENV = "production", NODE_ENV = "production" }
+run = "pnpm --filter @searchhub/server start"
+
+[tasks.prod]
+description = "Build the web console and start SearchHub in production mode"
+env = { APP_ENV = "production", NODE_ENV = "production" }
+run = "pnpm --filter @searchhub/web build && pnpm --filter @searchhub/server start"
+
 [tasks.test]
 description = "Run all unit and integration tests"
 run = "pnpm test"
@@ -26,6 +40,10 @@ run = "pnpm test"
 [tasks.check]
 description = "Run formatting, type checks, and tests"
 run = "pnpm check"
+
+[tasks."bench:extract"]
+description = "Extract high-value multi-search benchmark cases from local search logs or session transcripts"
+run = "tsx scripts/extract-benchmark-cases.ts --db ./data/searchhub.db --markdown"
 
 [tasks."secrets:rotate"]
 description = "Re-encrypt provider credentials with ENCRYPTION_KEY_VERSION while the app is stopped"

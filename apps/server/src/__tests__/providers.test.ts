@@ -175,4 +175,57 @@ describe("provider adapters", () => {
     expect(ddgRes.items[0]?.url).toBe("https://ddg.dev/post");
     expect(ddgRes.items[0]?.snippet).toBe("Keyless SERP snippet");
   });
+
+  it("sends include_raw_content for Tavily, tightens Exa highlights, fixes DDG OR domains, and bounds Parallel excerpts", async () => {
+    let tavilyBody: Record<string, unknown> | undefined;
+    const tavilyAdapter = new TavilyAdapter(async (req) => {
+      tavilyBody = JSON.parse(req.body ?? "{}") as Record<string, unknown>;
+      return {
+        status: 200,
+        headers: {},
+        text: JSON.stringify({
+          results: [{ title: "T", url: "https://t.dev", content: "snip", raw_content: "x".repeat(5_000) }]
+        })
+      };
+    });
+    const tavRes = await tavilyAdapter.search(
+      SearchRequestSchema.parse({ query: "q", includeContent: true }),
+      ctx
+    );
+    expect(tavilyBody?.include_raw_content).toBe("markdown");
+    expect(tavRes.items[0]?.content?.length).toBe(4_000);
+
+    let exaBody: Record<string, unknown> | undefined;
+    const exaAdapter = new ExaAdapter(async (req) => {
+      exaBody = JSON.parse(req.body ?? "{}") as Record<string, unknown>;
+      return {
+        status: 200,
+        headers: {},
+        text: JSON.stringify({ results: [{ title: "E", url: "https://e.dev", highlights: ["hi"] }] })
+      };
+    });
+    await exaAdapter.search(SearchRequestSchema.parse({ query: "q", includeContent: false }), ctx);
+    expect(exaBody?.contents).toEqual({ highlights: { numSentences: 3, highlightsPerUrl: 1 } });
+
+    const ddgUrls: string[] = [];
+    const ddgAdapter = new DuckDuckGoAdapter(async (req) => {
+      ddgUrls.push(req.url);
+      return { status: 200, text: "" };
+    });
+    await ddgAdapter.search(
+      SearchRequestSchema.parse({ query: "mcp", includeDomains: ["github.com", "modelcontextprotocol.io"] }),
+      ctx
+    );
+    expect(new URL(ddgUrls[0]!).searchParams.get("q")).toBe(
+      "mcp (site:github.com OR site:modelcontextprotocol.io)"
+    );
+
+    const parallelAdapter = new ParallelAdapter(
+      mockFetcher(200, {
+        results: [{ title: "P", url: "https://p.dev", excerpts: ["a".repeat(2_500)] }]
+      })
+    );
+    const parRes = await parallelAdapter.search(SearchRequestSchema.parse({ query: "q" }), ctx);
+    expect(parRes.items[0]?.snippet.length).toBe(2_000);
+  });
 });

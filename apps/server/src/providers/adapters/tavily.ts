@@ -61,6 +61,7 @@ export class TavilyAdapter implements ProviderAdapter {
           topic: input.intent === "news" ? "news" : "general",
           search_depth: "basic",
           include_answer: false,
+          ...(input.includeContent ? { include_raw_content: "markdown" } : {}),
           ...(input.freshness ? { days: DAYS[input.freshness] } : {}),
           ...(input.includeDomains.length ? { include_domains: input.includeDomains } : {}),
           ...(input.excludeDomains.length ? { exclude_domains: input.excludeDomains } : {})
@@ -86,11 +87,12 @@ export class TavilyAdapter implements ProviderAdapter {
       const r = asRecord(row);
       const itemUrl = str(r?.url);
       if (!r || !itemUrl) continue;
+      const rawContent = str(r.raw_content);
       items.push({
         title: str(r.title) ?? itemUrl,
         url: itemUrl,
         snippet: str(r.content) ?? "",
-        ...(input.includeContent && str(r.raw_content) ? { content: str(r.raw_content) } : {}),
+        ...(input.includeContent && rawContent ? { content: rawContent.slice(0, 4_000) } : {}),
         ...(str(r.published_date) ? { publishedAt: str(r.published_date) } : {}),
         ...(num(r.score) !== undefined ? { score: num(r.score) } : {})
       });

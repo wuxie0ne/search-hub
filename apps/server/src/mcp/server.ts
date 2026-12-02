@@ -6,7 +6,8 @@ import {
   FreshnessSchema,
   SearchIntentSchema,
   SearchRequestSchema,
-  SearchStrategySchema
+  SearchStrategySchema,
+  type SearchResponse
 } from "../core/types.js";
 
 const SERVER_INSTRUCTIONS = `SearchHub is your unified web search and page fetch gateway.
@@ -50,6 +51,19 @@ function jsonResult(value: unknown): CallToolResult {
   };
 }
 
+export function formatMcpSearchResponse(res: SearchResponse, verbose: boolean) {
+  if (verbose) return res;
+  return {
+    requestId: res.requestId,
+    status: res.status,
+    providersUsed: res.providersUsed,
+    deduplicatedCount: res.deduplicatedCount,
+    cacheHit: res.cacheHit,
+    latencyMs: res.latencyMs,
+    results: res.results.map(({ normalizedUrl: _ignored, ...rest }) => rest)
+  };
+}
+
 export function createMcpServer(searchService: SearchService): McpServer {
   const server = new McpServer(
     { name: "searchhub", version: "0.2.0" },
@@ -70,13 +84,14 @@ export function createMcpServer(searchService: SearchService): McpServer {
         strategy: SearchStrategySchema.default("auto"),
         providers: z.array(z.string().trim().min(1)).max(10).default([]),
         intent: SearchIntentSchema.default("general"),
-        maxResults: z.number().int().min(1).max(50).default(10),
+        maxResults: z.number().int().min(1).max(50).default(5),
         language: z.string().trim().min(2).max(16).optional(),
         region: z.string().trim().min(2).max(16).optional(),
         freshness: FreshnessSchema.optional(),
         includeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
         excludeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
-        includeContent: z.boolean().default(false)
+        includeContent: z.boolean().default(false),
+        verbose: z.boolean().default(false)
       },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
     },
@@ -84,9 +99,10 @@ export function createMcpServer(searchService: SearchService): McpServer {
       const authExtra = extra as unknown as AuthExtra;
       requireScope(authExtra, "search:read");
       const access = accessFromExtra(authExtra);
-      const req = SearchRequestSchema.parse(params);
+      const { verbose, ...searchParams } = params;
+      const req = SearchRequestSchema.parse(searchParams);
       const out = await searchService.search(req, String(authExtra.requestId), authExtra.signal, access);
-      return jsonResult(out);
+      return jsonResult(formatMcpSearchResponse(out, verbose));
     }
   );
 
@@ -98,8 +114,16 @@ export function createMcpServer(searchService: SearchService): McpServer {
       inputSchema: {
         queries: z.array(z.string().trim().min(1).max(2_000)).min(1).max(5),
         strategy: SearchStrategySchema.default("auto"),
-        maxResultsPerQuery: z.number().int().min(1).max(20).default(10),
-        providers: z.array(z.string().trim().min(1)).max(10).default([])
+        maxResultsPerQuery: z.number().int().min(1).max(20).default(5),
+        providers: z.array(z.string().trim().min(1)).max(10).default([]),
+        intent: SearchIntentSchema.default("general"),
+        language: z.string().trim().min(2).max(16).optional(),
+        region: z.string().trim().min(2).max(16).optional(),
+        freshness: FreshnessSchema.optional(),
+        includeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
+        excludeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
+        includeContent: z.boolean().default(false),
+        verbose: z.boolean().default(false)
       },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
     },
@@ -113,14 +137,22 @@ export function createMcpServer(searchService: SearchService): McpServer {
             query,
             strategy: params.strategy,
             providers: params.providers,
-            maxResults: params.maxResultsPerQuery
+            intent: params.intent,
+            maxResults: params.maxResultsPerQuery,
+            ...(params.language ? { language: params.language } : {}),
+            ...(params.region ? { region: params.region } : {}),
+            ...(params.freshness ? { freshness: params.freshness } : {}),
+            includeDomains: params.includeDomains,
+            excludeDomains: params.excludeDomains,
+            includeContent: params.includeContent
           });
-          return searchService.search(
+          const out = await searchService.search(
             req,
             `${String(authExtra.requestId)}-${i + 1}`,
             authExtra.signal,
             access
           );
+          return formatMcpSearchResponse(out, params.verbose);
         })
       );
       return jsonResult({ searches: results });

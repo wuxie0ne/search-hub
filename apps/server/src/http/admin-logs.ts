@@ -37,6 +37,7 @@ export function createAdminLogsAndSettingsRoutes(container: AppContainer): Hono<
 
     return c.json({
       publicOrigin: container.config.PUBLIC_ORIGIN,
+      mcpPath: container.config.MCP_PATH,
       mcpEndpoint: `${container.config.PUBLIC_ORIGIN.replace(/\/$/, "")}${container.config.MCP_PATH}`,
       enabledProviders: providerRows.filter((p) => p.enabled).length,
       totalProviders: container.registry.catalog().length,

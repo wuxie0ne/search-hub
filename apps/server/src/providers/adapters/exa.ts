@@ -127,8 +127,8 @@ export class ExaAdapter implements ProviderAdapter {
           numResults: Math.min(input.maxResults, this.metadata.maxResults),
           type: "auto",
           contents: input.includeContent
-            ? { text: { maxCharacters: 1_500 }, highlights: { numSentences: 5, highlightsPerUrl: 2 } }
-            : { highlights: { numSentences: 5, highlightsPerUrl: 2 } },
+            ? { text: { maxCharacters: 2_000 }, highlights: { numSentences: 3, highlightsPerUrl: 1 } }
+            : { highlights: { numSentences: 3, highlightsPerUrl: 1 } },
           ...(input.intent === "academic" ? { category: "research paper" } : {}),
           ...(startPublishedDate ? { startPublishedDate } : {}),
           ...(input.includeDomains.length ? { includeDomains: input.includeDomains } : {}),

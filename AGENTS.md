@@ -35,12 +35,15 @@ apps/web/src/
   styles/      tokens.css (Slate + Teal + Element Plus overrides) & layout.css
   components/  AppIcon.vue, StatusBadge.vue
   views/       LoginView, OverviewView, ProvidersView, SearchView, TokensView, LogsView, SettingsView
-scripts/       test-search-real.ts (local live comparison), env/backup helpers
+docs/          architecture, operations, provider-status, provider-quality-evaluation (living benchmark & selection guide), benchmark-cases.json (extracted real-session corpus)
+scripts/       extract-benchmark-cases.ts (harvest multi-search cases from DB/harnesses), test-search-real.ts (local live comparison), env/backup helpers
 ```
 
 ## Implementation Rules & Hard-Won Pitfalls
 
 - **One file per provider**: Add adapters under `apps/server/src/providers/adapters/<id>.ts` and register in `registry.ts`. Always accept an injectable `fetcher` for offline unit tests and default to `requestPublicHttp` (`security/ssrf.ts`) in production.
+- **Living provider quality evaluation (`docs/provider-quality-evaluation.md`)**: Maintain `docs/provider-quality-evaluation.md` as the authoritative, continuously updated basis for provider selection, priorities, and routing weights. Whenever adding or modifying a provider adapter, changing routing/ranking/snippet/fetch behavior, or running live search quality benchmarks, update `docs/provider-quality-evaluation.md` with observed multi-dimensional metrics (latency, token cost, official-doc accuracy, error/Issue localization, Chinese quality, freshness, filter compliance, stability), provider dev/usage lessons and pitfalls, and append a dated entry to its changelog.
+- **Real-session benchmark corpus (`docs/benchmark-cases.json`)**: Periodically extract real repeated-search / query-reformulation cases and common query patterns from local agent harness transcripts (Antigravity, OpenCode, Claude/Codex) and `data/searchhub.db` using `scripts/extract-benchmark-cases.ts` (`--merge`), sanitize secrets, and use `scripts/test-search-real.ts --cases docs/benchmark-cases.json` for regression checks.
 - **Single application boundary**: REST, MCP, and Admin Playground must all call `SearchService` and propagate `apiTokenId` / `allowedProviders` consistently.
 - **Consistent `camelCase` contracts**: All REST payloads, MCP schemas, and Web UI types use `camelCase`. Never mix `snake_case` in fallback branches.
 - **Real diagnostics in tests/checks**: Credential and anonymous test endpoints must measure real `latencyMs` and reuse `KeyPoolService` error classification (`401` invalid, `402` exhausted, `429`/`403` cooldown, `5xx`/timeout circuit only).

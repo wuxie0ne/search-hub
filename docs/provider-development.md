@@ -4,14 +4,21 @@ Each provider has one adapter class and one catalog identity. Adding a provider 
 
 ## Required steps
 
-1. Add or update its single entry in `packages/providers/src/catalog.ts`.
-2. Implement `ProviderAdapter` in `packages/providers/src/adapters/`.
-3. Declare only capabilities and filters that the protocol actually implements.
-4. Use `requestJson`; do not call `fetch` directly or add vendor HTTP details to the router.
-5. Keep credential acquisition outside the adapter.
-6. Add response fixtures and tests for request mapping, authentication location, pagination/filter handling, empty results, malformed JSON, 401, 403, 402, 429, timeout, and large/invalid URLs.
-7. Register the adapter in `createProviderRegistry` as an explicit construction, not a monolithic switch.
-8. Leave status at `simulated` after mocks pass. Promote to `live_verified` only after recording a real upstream test using a real credential or the documented keyless mode.
+1. Add or update its metadata and adapter in `apps/server/src/providers/adapters/<id>.ts`.
+2. Implement `ProviderAdapter` using `requestJson` (or `requestPublicHttp` for HTML) and accept an injectable `fetcher` for offline unit tests; never call raw `fetch` or add vendor HTTP details to the router.
+3. Declare only capabilities and filters that the protocol actually implements and verify end-to-end (e.g., `includeContent`, `freshness`, `includeDomains`).
+4. Keep credential acquisition outside the adapter (`KeyPoolService` handles leases and status lifecycle).
+5. Add response fixtures and unit tests under `apps/server/src/__tests__/providers.test.ts` covering request mapping, authentication location, filter handling, empty results, malformed JSON, 401, 403, 402, 429, timeout, and large/invalid URLs.
+6. Register the adapter in `createDefaultAdapters()` inside `apps/server/src/providers/registry.ts` as an explicit construction.
+7. Leave status at `simulated` after mocks pass. Promote to `live_verified` only after recording a real upstream test using a real credential or the documented keyless mode, and update [provider-quality-evaluation.md](./provider-quality-evaluation.md) with multi-dimensional benchmarks.
+
+## Adapter implementation pitfalls & checklist
+
+- **Verify optional request flags**: Ensure flags like `includeContent` actually alter the upstream request body (e.g., `include_raw_content` / `contents.text`), not just response mapping.
+- **Keep snippets bounded**: Bound upstream `highlights` / `excerpts` / `raw_content` budgets in the adapter; `normalizer.ts` also enforces `DEFAULT_SNIPPET_MAX_CHARS = 1_200`.
+- **Multi-domain SERP syntax**: When synthesizing query strings for `includeDomains`, group multiple domains with `OR` (`(site:a OR site:b)`), never space-separated `AND`.
+- **Anti-bot & compression**: Route HTTP through `security/ssrf.ts` (`requestPublicHttp`), which preserves Node 24 `{ all: true }` `lookup` shape and safely decompresses `gzip`/`deflate`/`br` within `maxBytes`.
+- **Document lessons**: Record any vendor quirks, rate-limit thresholds, date coverage gaps, or SEO noise patterns in [provider-quality-evaluation.md](./provider-quality-evaluation.md).
 
 ## Credential boundaries
 

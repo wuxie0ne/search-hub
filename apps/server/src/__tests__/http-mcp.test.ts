@@ -1,8 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createContainer, type AppContainer } from "../app/container.js";
 import type { AppConfig } from "../config.js";
 import { createApp } from "../http/app.js";
 import { createLogger } from "../logger.js";
+import { createMcpServer } from "../mcp/server.js";
+import { tavilyMetadata } from "../providers/adapters/tavily.js";
 
 describe("HTTP API integration", () => {
   let container: AppContainer;
@@ -92,5 +96,80 @@ describe("HTTP API integration", () => {
       body: JSON.stringify({ query: "hello" })
     });
     expect(searchRes.status).toBe(403);
+  });
+
+  it("serves compact MCP search_web responses by default and forwards filters in search_many", async () => {
+    const recordedRequests: Array<{ maxResults: number; freshness?: string | undefined; includeDomains: string[] }> = [];
+    container.router.updateRoutes([
+      {
+        metadata: tavilyMetadata,
+        enabled: true,
+        priority: 100,
+        weight: 1,
+        timeoutMs: 5_000,
+        async execute(input) {
+          recordedRequests.push({
+            maxResults: input.maxResults,
+            freshness: input.freshness,
+            includeDomains: [...input.includeDomains]
+          });
+          return {
+            output: {
+              items: Array.from({ length: 8 }, (_, idx) => ({
+                title: `Result ${idx + 1}`,
+                url: `https://github.com/org/repo/issues/${idx + 1}`,
+                snippet: `Snippet ${idx + 1}`
+              })),
+              rawCount: 8
+            }
+          };
+        }
+      }
+    ]);
+
+    const mcpServer = createMcpServer(container.searchService);
+    const mcpClient = new Client({ name: "test-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([mcpServer.connect(serverTransport), mcpClient.connect(clientTransport)]);
+
+    try {
+      const compactRes = await mcpClient.callTool({
+        name: "search_web",
+        arguments: { query: "compact test" }
+      });
+      const compactData = compactRes.structuredContent as Record<string, unknown>;
+      expect(compactData.attempts).toBeUndefined();
+      expect((compactData.results as Array<Record<string, unknown>>)).toHaveLength(5);
+      expect((compactData.results as Array<Record<string, unknown>>)[0]?.normalizedUrl).toBeUndefined();
+      expect(recordedRequests[0]?.maxResults).toBe(5);
+
+      const verboseRes = await mcpClient.callTool({
+        name: "search_web",
+        arguments: { query: "verbose test", maxResults: 3, verbose: true }
+      });
+      const verboseData = verboseRes.structuredContent as Record<string, unknown>;
+      expect(Array.isArray(verboseData.attempts)).toBe(true);
+      expect((verboseData.results as Array<Record<string, unknown>>)).toHaveLength(3);
+
+      const manyRes = await mcpClient.callTool({
+        name: "search_many",
+        arguments: {
+          queries: ["q1", "q2"],
+          freshness: "month",
+          includeDomains: ["github.com"],
+          intent: "news"
+        }
+      });
+      const manyData = manyRes.structuredContent as { searches: Array<Record<string, unknown>> };
+      expect(manyData.searches).toHaveLength(2);
+      expect(manyData.searches[0]?.attempts).toBeUndefined();
+      expect(recordedRequests.slice(-2)).toEqual([
+        { maxResults: 5, freshness: "month", includeDomains: ["github.com"] },
+        { maxResults: 5, freshness: "month", includeDomains: ["github.com"] }
+      ]);
+    } finally {
+      await mcpClient.close();
+      await mcpServer.close();
+    }
   });
 });

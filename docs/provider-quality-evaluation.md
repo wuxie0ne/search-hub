@@ -1,0 +1,194 @@
+# 渠道搜索质量多维度评估与选型指南
+
+> **文档定位**：本文档是 SearchHub **渠道选型、路由优先级/权重配置及搜索质量回归验证** 的活文档（Living Document）。  
+> **维护要求**：每次新增或修改 Provider 适配器、调整路由/融合/截断策略，或完成新一轮线上质量实测后，必须同步更新本文件中的实测数据、评分矩阵与变更记录（参见 [AGENTS.md](../AGENTS.md)）。
+
+---
+
+## 一、评估维度与评分标准（1–5 分）
+
+- **响应速度**：依据线上服务端平均延迟与 P95 延迟（5 分 `<600 ms`，4 分 `600–1,200 ms`，3 分 `1,200–2,000 ms`，2 分 `2,000–3,500 ms`，1 分 `>3,500 ms`）。
+- **Token 经济性**：单位搜索的 Context 开销与信息密度（5 分摘要精炼不爆炸，1 分动辄上万 Token 或过短不足以一跳解答）。
+- **官方文档精准度**：API/框架查询直接命中官方文档（如 `vite.dev`、`react.dev`、`orm.drizzle.team`、`nodejs.org`、`ts.sdk.modelcontextprotocol.io`）的比例。
+- **报错与 Issue 定位**：精确错误码、堆栈信息、双引号短语及 GitHub Issue/PR 召回质量。
+- **中文技术检索**：中文查询下的技术深度、社区准确度与抗低质搬运/CSDN 噪声能力。
+- **时效性与日期质量**：`freshness` 真实过滤准确度、`publishedAt` 覆盖率、抗过期旧文泄漏能力。
+- **过滤与协议合规**：`includeDomains`、`excludeDomains`、`language`、`region` 与 `includeContent` 的支持度与遵循率。
+- **稳定性**：连续压测成功率、抗限流/反爬稳定性。
+
+---
+
+## 二、多维度实测对比总表
+
+> **数据来源**：2026-12-02 对线上 SearchHub MCP 实例（`https://search.example.com/mcp`）执行 5 轮在线实测（第 1 轮 10 个核心开发场景 + 第 2 轮 8 个通用开发场景 + 第 3 轮 5 个实时场景 + 第 4 轮边界/复合过滤 + 第 5 轮抓取）。  
+> **注**：下文耗时与 Token 为优化代码合入前的实测基线；后续回归测试应在同一表格追加或更新最新基线。
+
+### 2.1 已实测渠道（6 / 16）
+
+| 渠道 | 访问模式 / Key | 实测均耗时 (R1 / R2) | P95 (R1 / R2) | 5 条均 Token (优化前) | 速度 | Token 效率 | 官方文档 | 报错 / Issue | 中文技术 | 时效性 | 过滤合规 | 稳定性 | 综合定位 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`keenable`** | Public Keyless (`optional`) | **357 ms / 427 ms** | **559 ms / 582 ms** | ~3,086 / ~3,792 | 5 | 3.5 | **4.8** | **5.0** | 4.0 | 3.0 *(无日期)* | 1.0 *(无过滤器)* | **5.0** | **日常开发主力首选**（极快 + GitHub/源码/官方文档极准） |
+| **`exa`** | API Key × 2 (`optional`) | 2,495 ms / 1,593 ms | 6,255 ms / 2,456 ms | ~7,626 / ~7,856 | 2.5 | 2.0 *(未裁剪)* | **5.0** | 4.2 | 4.2 | **5.0** *(日期完整)* | 4.5 *(缺 language)* | 4.5 | **高精度文档 / 学术 / 时效校对核心源** |
+| **`tavily`** | API Key × 2 (`required`) | 1,467 ms / 1,474 ms | 2,807 ms / 2,079 ms | ~2,176 / ~2,183 | 3.5 | **4.5** | 3.2 | 3.0 | 3.3 | 3.0 *(`news`强/`general`易漏旧文)* | 4.5 *(缺 language)* | **5.0** | **均衡补位 + `news` 通道**（需搭配加权 RRF 防 SEO 抢首位） |
+| **`anysearch`** | Keyless REST (`optional`) | 2,064 ms / 1,854 ms | 6,599 ms / 3,402 ms | **~618 / ~697** | 2.5 | 4.0 *(偏短)* | 3.8 | 3.5 | **4.3** | 2.0 *(无日期/无 freshness)* | 3.5 *(唯一支持 language)* | 4.2 | **中文技术与低 Token 补充源**（不宜做唯一硬过滤源） |
+| **`parallel`** | Keyless MCP (`optional`) | — / ~1,200–1,400 ms *(R2 并入)* | — | 中偏高 | 3.5 | 3.0 | 4.0 | 3.8 | — | 2.0 *(无 freshness)* | 1.0 *(无过滤器)* | 4.5 | **无过滤通用并行补充源**（在 R2 `parallel` 融合中提升了官方命中） |
+| **`duckduckgo`** | HTML SERP (`optional`) | 904 ms / — | 1,064 ms / — | ~763 | 4.0 | 4.0 | 3.0 | 2.0 | 2.5 | 1.5 | 2.0 *(多域名已修复)* | 2.0 *(易反爬失败)* | **零 Key 最终兜底（`priority=900`）** |
+
+### 2.2 待实测渠道（10 / 16）
+
+以下渠道已完成适配器实现与离线单测（`simulated`），尚未在当前线上环境中配置 Key 或完成多场景实测。后续启用验证后请按同样维度补全数据：
+
+| 渠道 ID | 定位与已知特性（代码级） | 支持过滤器 | 拟验证重点场景 | 状态 |
+| :--- | :--- | :--- | :--- | :---: |
+| `bocha` | 中文网页搜索，支持 `freshness` | `freshness` | 中文工程排错、中文实时资讯 | 待实测 |
+| `metaso` | 秘塔中文搜索 | 见适配器元数据 | 中文技术文档与中文问答质量 | 待实测 |
+| `zhipu` | 智谱 Web Search | 见适配器元数据 | 中文实时资讯与开发知识 | 待实测 |
+| `brave` | 独立索引，支持语言/地区/时效 | `language`, `region`, `freshness` | 英文文档、独立索引多样性、实时搜索 | 待实测 |
+| `serper` | Google SERP API | `language`, `region`, `freshness` | 精准报错栈、StackOverflow/官方中文文档 | 待实测 |
+| `serpapi` | 多引擎 SERP 聚合 | `language`, `region`, `freshness` | 兜底 Google SERP 对照 | 待实测 |
+| `jina` | Jina Search (`s.jina.ai`) | 见适配器元数据 | Markdown 原生摘要与技术文档 | 待实测 |
+| `firecrawl` | 搜索 + 正文提取一体 | 见适配器元数据 | 需要深读正文的技术文档场景 | 待实测 |
+| `perplexity` | AI 搜索结果接口 | 见适配器元数据 | 复杂架构对比与高浓缩答案 | 待实测 |
+| `kagi` | 高质量无广告索引 | 见适配器元数据 | 抗 SEO 农场能力与博客技术检索 | 待实测 |
+
+---
+
+## 三、分渠道深度画像与避坑指南
+
+### 1. Keenable (`keenable`)
+- **优势**：实测所有渠道中速度最快（均耗时 357–427 ms，P95 < 590 ms）；在 GitHub Issue/PR、源码路径（如 `vitejs/vite/docs/guide/migration.md`、`pnpm` 签名校验 Issue）以及 React/Node/PostgreSQL 官方文档上命中率极高；免费公共端点开箱即用。
+- **短板**：不支持任何结构化过滤器（`freshness`、`includeDomains`、`language` 均不支持），无 `publishedAt` 字段；偶尔会返回较长单条摘要（最高实测 12,536 字符，现已通过 `normalizer.ts` 默认 1,200 字符上限控制）。
+- **建议**：在通用开发查询中应设为高优先级主渠道（如 `priority=90, weight=2`），在传入 `freshness`/`includeDomains` 时由路由自动跳过。
+
+### 2. Exa (`exa`)
+- **优势**：官方文档准确率全库第一（稳定命中 `vite.dev`、`react.dev`、`postgresql.org`、`fastapi.tiangolo.com`、`ts.sdk.modelcontextprotocol.io`、`sqlite.org`）；唯一支持 `academic_search`；**实效性校验能力最强**（`freshness` 查询下 `publishedAt` 覆盖完整，中文当日早报实测 5/5 为当日新闻）。
+- **短板**：延迟波动大（R1 P95 达 6,255 ms），容易触发 `auto` 软超时；未限制时单条摘要高达 17,624 字符（已通过 `exa.ts` highlights 预算 + `normalizer.ts` 上限修复）；自身摘要页 `exa.ai/library/...` 偶发出现在结果首位但不可被 `fetch_url` 直接抓取（429）。
+- **建议**：配置较高权重（`priority=100, weight=2`），作为高质量语义/官方/学术/实时校验主力。
+
+### 3. Tavily (`tavily`)
+- **优势**：延迟中等、稳定性 100%、摘要长度本身非常克制（~1,100 字符）；唯一原生声明 `news_search`；支持 `freshness`、`includeDomains`、`excludeDomains`（合规率 100%）。
+- **短板**：在通用开发查询中更容易把 AI 生成的 SEO 站点（如 `nexgismo.com`、`ubos.tech`、`bfzli.com`）或跑偏博客（如 Hono 报错返回 `laracasts.com`）排在 Top-1；`topic="general"` 时常不返回 `publishedAt` 且可能混入早年重抓页面；中文实时新闻偏慢或倾向返回英文媒体。
+- **建议**：权重设为 `1`（`priority=100, weight=1`）配合加权 RRF 与单域名上限，作为广度补位与 `news` 通道，不建议单独主导日常代码排错 Top-1。
+
+### 4. AnySearch (`anysearch`)
+- **优势**：Token 极省（5 条约 618–697 tok）；唯一声明支持 `language` 与 `region` 过滤器；中文开发场景（如腾讯云、掘金、知乎、Vue/pnpm 中文社区）与 StackOverflow 覆盖较好。
+- **短板**：单条摘要仅 127–139 字符，信息量偏少，难以一跳完成复杂代码修改；P95 延迟较高（3.4–6.6 s）；双引号精确短语查询召回偏少（实测 1 条）。
+- **建议**：作为中文与多源补充（`priority=115, weight=1`），由路由软性调度而非硬性淘汰其他渠道。
+
+### 5. Parallel (`parallel`)
+- **优势**：第 2 轮并入 `parallel` 策略后表现为多源官方/文档补位稳定，与 `exa + tavily` 协同提升了 `react.dev`、`postgresql.org` 排位。
+- **短板**：不支持结构化过滤器；无裁剪时多段 `excerpts` 拼接偏长（适配器已加 `2,000` 字符保护）。
+- **建议**：设为 `priority=110, weight=1`，在无过滤的 `parallel`/`auto` 扩展中作为辅助源。
+
+### 6. DuckDuckGo (`duckduckgo`)
+- **优势**：完全零配置免 Key，本地 HTML 解析。
+- **短板**：复杂报错栈或带特殊符号查询易触发反爬 HTTP 202/403 导致整路失败（R1 失败率 4/10）；不支持 `language` 与高可靠 `freshness`。
+- **建议**：保持 `priority=900` 仅作全部主渠道失败时的最后兜底。
+
+---
+
+## 四、场景化路由与参数选型矩阵
+
+| 使用场景 | 推荐后台配置 / 策略 | 推荐请求参数 | 说明与预期收益 |
+| :--- | :--- | :--- | :--- |
+| **日常应用开发默认** | `keenable`(p=90,w=2) + `exa`(p=100,w=2) + `tavily`(p=100,w=1) | `strategy: "auto"`, `maxResults: 5` | 兼顾 `keenable` 的 ~400ms 极速与 `exa` 的官方文档精准度，默认 Token 从 1.2 万降至 ~2,500 以内 |
+| **复杂排错 / 多视角调研** | 同上，或启用 `parallel` | `strategy: "parallel"`, `maxResults: 5–8` | 实测比原 2.5s `auto` 更稳且去重提升官方排名 |
+| **精确版本 Issue / GitHub 源码** | 优先 `keenable` 或 `exa` | `includeDomains: ["github.com"]` | `includeDomains` 过滤自动走 `exa + tavily`，或用 `single: "keenable"` 极速直查 |
+| **中文技术文档与报错** | 建议后续启用 `bocha` / `metaso`；当前使用软性 `language` | `language: "zh"`, `strategy: "auto"` | 路由软化 `language` 后不会再抛弃 `keenable`/`exa`，也不会与 `freshness` 冲突报错 400 |
+| **实时资讯 / CVE / 新版本动态** | `exa` + `tavily` 协同 | `intent: "news"`（或 `general`）+ `freshness: "week"`/`"day"` | `ranking.ts` 后置时效校准会压低无日期与过期页面，`exa` 补足当日中文新闻与日期 |
+| **学术 / 算法原理** | `exa` | `intent: "academic"`, `maxResults: 5` | 直接检索研究论文与 DOI |
+| **Deep Read 网页阅读** | `fetch_url` / `fetch_many` | `maxCharacters: 6000–8000` | GitHub `/blob/` 自动直取 raw Markdown；VitePress/MkDocs 代码块与标题提取已增强 |
+
+---
+
+## 五、渠道开发与实战使用经验、教训与注意点
+
+### 5.1 适配器开发经验与避坑清单
+1. **`includeContent` 必须端到端核对上游请求参数**：[tavily.ts](../apps/server/src/providers/adapters/tavily.ts) 曾出现解析阶段读取 `r.raw_content` 但请求体漏传 `include_raw_content` 的死代码，导致 `includeContent=true` 对 Tavily 毫无效果。新增或修改适配器必须用单测断言发出的 JSON 请求体字段。
+2. **多域名过滤语义陷阱（`AND` vs `OR`）**：SERP 类渠道（如 [duckduckgo.ts](../apps/server/src/providers/adapters/duckduckgo.ts)）直接拼接 `site:a site:b` 会变成 `AND` 逻辑而恒返回 0 条，必须改为 `(site:a OR site:b)`。
+3. **Snippet 长度需“适配器预算 + 归一化兜底”双重防护**：Exa 未限制 `maxCharacters` 时单条 snippet 可达 17,624 字符（单次 5 条 >10k tokens），Keenable 最高达 12,536 字符，Parallel 拼接全部 `excerpts` 也易膨胀。因此在适配器侧收紧参数（如 Exa `numSentences: 3, highlightsPerUrl: 1`），同时在 [normalizer.ts](../apps/server/src/core/normalizer.ts) 统一执行 `DEFAULT_SNIPPET_MAX_CHARS = 1_200` 词边界截断。
+4. **严格声明能力，避免误导路由**：仅声明上游真实可稳定工作的过滤器和意图。例如 `anysearch` 遇到复杂双引号+负向错误码查询会返回 0 条且耗时 4.4s；`tavily` 会忽略 `-term` 负向词并返回被排除仓库（实测 `-mygo-cloudmusic` 仍返回 3 条 `mygo-cloudmusic`）。
+5. **Node 24 SSRF 与压缩响应细节**：[ssrf.ts](../apps/server/src/security/ssrf.ts) 自定义 `lookup` 必须在 `opts.all` 为真时返回数组 `[{ address, family }]`；启用 `Accept-Encoding: gzip, deflate, br` 时务必用 `maxOutputLength` 防止压缩炸弹并在异常格式时安全回退原文。
+
+### 5.2 路由、融合与缓存使用教训
+1. **不要让所有主力渠道同 `priority=100, weight=1`**：否则路由只按数据库插入顺序（`tavily -> exa`）截断前 2 个，导致 357–427ms 的 `keenable` 在 `auto` / `parallel` 中长期被“饿死”。建议显式拉开梯度（如 `keenable: p=90, w=2`，`exa: p=100, w=2`，`tavily: p=100, w=1`），并在 [ranking.ts](../apps/server/src/core/ranking.ts) 用 `weight` 参与加权 RRF。
+2. **Hedged `auto` 软超时与 Abort 记账**：旧版 `2,500ms` 软超时在 `exa` 稍慢时把 `auto` 拖成比 `parallel` 更慢，且被 abort 的请求不记入 `attempts[]`。收紧至 `1,400ms` 并记录 `status: "skipped", errorCode: "timeout"`（不计入熔断失败）才能兼顾延迟与可观测性。
+3. **硬过滤与软偏好必须分离**：将 `language` / `region` 当作硬交集门槛会导致 `language="zh" + freshness="month"` 直接 400 报错（因为支持 `language` 的 `anysearch` 不支持 `freshness`）。应在路由器中对 `auto`/`parallel` 软化 `language`/`region`（优先排序支持者，对不支持者剥离该字段后保留执行）。
+4. **实时搜索需要后置日期校准与 `news` 多源协同**：`tavily` 在 `topic="general"` 时常返回无 `publishedAt` 的 2022/2023/2025 旧文，而 `exa` 返回完整日期与当日中文快讯。传入 `freshness` 后必须在融合阶段对过期与无日期结果降权；`intent="news"` 在 `auto`/`parallel` 下应允许带 `freshness` 的 `web_search` 渠道（如 `exa`）协同补位。
+5. **无损合并 + 内联操作符提取 + 子集缓存复用**：RRF 合并同 URL 时不可整对象覆盖丢失 `publishedAt`/`content`；应识别 Agent 真实常用的内联 `site:` / `-site:` / `-term` 操作符（但不误伤 `-460` 这类负向错误码）；缓存键应剥离 `maxResults`，让 `maxResults=5` 命中后可被 `maxResults=3` 直接切片复用。
+
+### 5.3 MCP 与 `fetch_url` 实战注意点
+1. **MCP 默认体量控制**：Agent 只传 `{ query }` 时，旧版默认 `maxResults=10` + 完整 `attempts` 单次消耗 1.15 万–1.25 万 tokens；将 MCP 默认 `maxResults` 降至 `5` 并默认省略 `attempts` 与 `normalizedUrl`（通过 `verbose: true` 按需开启），可大幅延长长会话可用上下文。
+2. **GitHub `/blob/` 与文档站抓取特征**：从 OpenCode / Antigravity 真实会话可见，Agent 高频直接拉取 `llms.txt` 与 `raw.githubusercontent.com`。对 `github.com/.../blob/...` 自动走 `raw.githubusercontent.com` 快速通道可避免 HTML 包裹丢失代码块；对文档站需补齐 `<h1>` / `og:title` 标题兜底与 VitePress 零宽锚点清理。
+3. **反爬站点预期管理**：StackOverflow (`403`)、CSDN (`521`)、Exa 自有聚合页 (`429`) 在直接 HTTP 抓取时仍可能被拦截，生产环境建议结合 `includeContent=true` 或配置备用 Extract/Reader 通道。
+
+---
+
+## 六、真实 Agent Harness 会话案例提取、分类与优化总结
+
+为避免“拍脑袋造测试题”，SearchHub 提供了基于真实 Agent 会话历史（Antigravity `transcript.jsonl`、OpenCode `opencode.db`、以及本地 `data/searchhub.db`）的自动化案例提取与分析链路：
+
+### 6.1 真实会话统计与两类测试集（提取自 63 条有效检索、去重 57 条）
+
+使用 [extract-benchmark-cases.ts](../scripts/extract-benchmark-cases.ts) 扫描本地 Antigravity 历史会话（18 条真实检索）、OpenCode 会话库（6 条）及 SearchHub 基准前日志（39 条），得到真实 Agent 查询习惯画像：
+
+- **查询语法特征**：平均长度 `55` 字符；**`14%` 含精确引号 `"..."`**、**`14%` 含中文**、**`11%` 含年份词（2024–2026）**、**`5%` 含布尔 `OR`**、**`2%` 含内联 `site:`**、**`2%` 含负向排除 `-term`**。
+- **第一类：大多数相似问题的搜索（高频查询模式）**
+  1. **框架 / 基础设施官方文档与最佳实践**（`22` 次，**`34.9%`**）：如 `Next.js 15 App Router migration breaking changes`、`React 19 upgrade guide`。
+  2. **GitHub 仓库 / 开源生态与源码定位**（`19` 次，**`30.2%`**）：如 `github.com/egoist/mygo latest release changelog 2026`、`github "mygo" "android" app "egoist/mygo" -mygo-cloudmusic`。
+  3. **精确符号 / 引号短语 / 错误码排查**（`12` 次，**`19.0%`**）：如 `OpenCode "You've used today's free messages" free model daily limit`、`"/api/radio/like" eapi weapi 301 -460 NeteaseCloudMusicApi`。
+  4. **中英混合技术与国内生态 API**（`9` 次，**`14.3%`**）：如 `微信支付 V3 API 签名验证 Node.js 实现`、`网易云音乐 扫码登录 unikey type 1 3 多端互踢 顶号`。
+  5. **版本演进与时效性动态**（`8` 次，**`12.7%`**）：如 `Python 3.14 release date and new features`、`best open source Android music player 2026 Kotlin Compose Media3 lightweight GitHub`。
+- **第二类：有价值/复杂问题的搜索（同一问题重复多次检索，共提炼 9 组写入 [benchmark-cases.json](./benchmark-cases.json)）**
+  - 代表案例包括：`React 19` 架构演进（5 次改写）、Android 开源音乐播放器选型（5 次改写）、`rinchao0721/Melodia` 仓库定位（`site:` + 特征词 2 次改写）、网易云多端互踢与接口协议（2 次改写）、`PostgreSQL` 慢查询优化（失败重试 3 次）、`Next.js 15` 缓存迁移（2 次改写）、OpenCode 免费额度报错（2 次改写）、`egoist/mygo -mygo-cloudmusic` 精确排歧（2 次改写）。
+
+### 6.2 真实 Harness 查询线上实测暴露的新问题与对应优化
+
+对提取出的 10 条代表性真实 harness 查询进行线上实测（线上 SearchHub MCP 实例）后发现：
+1. **`site:github.com/rinchao0721/Melodia` 导致 `tavily` 直接报错失败**：内联 `site:domain/path` 占满查询词时 Tavily 上游失败 -> **优化**：[normalizer.ts](../apps/server/src/core/normalizer.ts) 新增 `parseInlineQueryOperators`，自动拆出 `includeDomains: ["github.com"]` 与 `cleanedQuery: "rinchao0721/Melodia"` 喂给支持的渠道。
+2. **`github "mygo" "android" app "egoist/mygo" -mygo-cloudmusic` 中 `tavily`/`auto` 忽略负向词**：`exa` (4,598ms) 与 `keenable` (364ms) 均 100% 排除了 `mygo-cloudmusic`，但 `auto` 在 1.4s 软超时中止 `exa` 后，仅剩的 `tavily` 前 3 条全部是 `mygo-cloudmusic` -> **优化**：`parseInlineQueryOperators` 提取 `-mygo-cloudmusic`（同时安全跳过 `-460` 等数字错误码），通过 `filterNegativeTerms` 在路由层强制过滤违规结果并允许降级至 `keenable`/`exa`。
+3. **`"/api/radio/like" eapi weapi 301 -460 NeteaseCloudMusicApi` 导致 `anysearch` 返回 0 条（4,425ms）**：多引号+布尔表达对部分引擎过严 -> **优化**：[router.ts](../apps/server/src/router/router.ts) 新增 `relaxBooleanQuery` 零结果弛豫回退（当未发生系统级故障但结果为空且原查询含引号/`OR` 时，去掉引号和 `OR` 自动补查一次）。
+
+### 6.3 案例提取与回归命令
+
+```bash
+# 从本地 SearchHub SQLite + Antigravity + OpenCode 会话提取并更新案例库
+pnpm exec tsx scripts/extract-benchmark-cases.ts \
+  --transcripts ~/.gemini/antigravity-cli/brain \
+  --opencode-db ~/.local/share/opencode/opencode.db \
+  --db ./data/searchhub.db \
+  --out ./docs/benchmark-cases.json \
+  --merge --markdown
+
+# 也可通过 mise 快捷提取本地日志
+mise run bench:extract
+
+# 使用真实提取的语料库执行线上对比基准
+pnpm exec tsx scripts/test-search-real.ts --cases docs/benchmark-cases.json
+```
+
+---
+
+## 七、质量基线与回归变更日志（Changelog）
+
+### 2026-12-02 (B) — 真实 Agent Harness 会话提取、双桶分类与内联操作符优化
+
+- **提取语料**：扫描 Antigravity（18 条）、OpenCode（6 条）、SearchHub SQLite（39 条）共 63 条真实历史检索，生成可复用基准语料 [benchmark-cases.json](./benchmark-cases.json)（5 类高频模式 + 9 组重复/改写检索案例），新增 `mise run bench:extract` 与 `test-search-real.ts --cases`。
+- **真实 Harness 实测发现与代码修复**：
+  1. [normalizer.ts](../apps/server/src/core/normalizer.ts) 新增 `parseInlineQueryOperators`（解析 `site:` / `-site:` / `-term`，安全忽略 `-460` 数字错误码）、`relaxBooleanQuery` 与 `filterNegativeTerms`。
+  2. [router.ts](../apps/server/src/router/router.ts) 集成内联域名映射（修复 `tavily` 在 `site:github.com/owner/repo` 失败）、负向词强过滤（修复 `tavily` 忽略 `-mygo-cloudmusic`）、精确单域免受 `maxPerDomain=2` 限制，以及布尔查询空结果弛豫回退。
+
+### 2026-12-02 (A) — 初始 5 轮在线评测 + 全量核心优化落地
+
+- **基线实测结论**（优化前线上 SearchHub MCP 实例 `https://search.example.com/mcp`）：
+  - Round 1（10 开发者查询 × 7 模式）：`auto` 均耗时 `1,269 ms`（P95 `2,501 ms`），`parallel` 均耗时 `880 ms`（P95 `1,207 ms`），`keenable` `357 ms`（P95 `559 ms`）；`exa` 单次 5 条平均 `~7,626 tok`。
+  - Round 2–5（8 通用开发 + 5 实时 + 边界/过滤 + 7 网页抓取）：默认 `maxResults=10` 单次高达 `11,455–12,470 tok`；`general + freshness` 出现 2022/2023/2025 过期内容泄漏；`language + freshness` 报错 400；DuckDuckGo 多 `includeDomains` 返回 0 条；Tavily `includeContent=true` 失效；`fetch_url` 在 `hono.dev` 丢失 title、GitHub `/blob/` 丢失代码块、SO/CSDN/Exa 遇 403/521/429。
+- **已合入的代码修复**（待发布到线上后重跑回归验证）：
+  1. [normalizer.ts](../apps/server/src/core/normalizer.ts)：默认 `snippet` 上限 `1,200` 字符词边界截断；`www.` / 非根末尾 `/` / GitHub raw URL 规范化去重；无损元数据合并。
+  2. [ranking.ts](../apps/server/src/core/ranking.ts)：支持 `weight` 加权 RRF、保留合并后的 `publishedAt`/`content`、增加 `freshness` 时效后置校准及 `maxPerDomain=2` 多样性控制。
+  3. [router.ts](../apps/server/src/router/router.ts)：`autoSoftTimeoutMs` 调整为 `1,400 ms` 并记录被 abort 的 attempt；`language`/`region` 转为软性偏好过滤；`intent=news` 允许具备 `freshness` 的 `web_search` 渠道协同；缓存键剥离 `maxResults` 支持子集切片复用。
+  4. [tavily.ts](../apps/server/src/providers/adapters/tavily.ts)、[exa.ts](../apps/server/src/providers/adapters/exa.ts)、[duckduckgo.ts](../apps/server/src/providers/adapters/duckduckgo.ts)、[parallel.ts](../apps/server/src/providers/adapters/parallel.ts)：修复 `include_raw_content`、收紧 Exa highlights、修复 DDG `(site:a OR site:b)`、限制 Parallel excerpt 长度。
+  5. [ssrf.ts](../apps/server/src/security/ssrf.ts)：支持 `gzip`/`deflate`/`br` 解压、浏览器头、GitHub `/blob/` 直取 raw Markdown、`h1`/`og:title` 标题兜底、VitePress 零宽锚点清理与 MkDocs 代码块语言保留。
+  6. [mcp/server.ts](../apps/server/src/mcp/server.ts)：MCP `search_web`/`search_many` 默认返回 `5` 条且默认精简 `attempts`/`normalizedUrl`（可通过 `verbose: true` 恢复），并为 `search_many` 补全全部过滤参数。
+- **下次回归目标**（上线新版后用 `eval-mcp.ts` & `eval-mcp-rounds2-5.ts` 复测并更新上表）：
+  - 默认 `search_web` Token `<= 2,500 tok`；`auto` P95 `<= 1,500 ms`；`freshness` 过期页 Top-3 泄漏率为 `0%`；`language + freshness` 成功率 `100%`。

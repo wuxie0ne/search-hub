@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { ProviderError, SearchRequestSchema } from "../core/types.js";
 import { KeyPoolCoordinator, type CredentialCandidate } from "../keypool/coordinator.js";
+import { anysearchMetadata } from "../providers/adapters/anysearch.js";
+import { exaMetadata } from "../providers/adapters/exa.js";
+import { keenableMetadata } from "../providers/adapters/keenable.js";
 import { tavilyMetadata } from "../providers/adapters/tavily.js";
 import { serperMetadata } from "../providers/adapters/serper.js";
 import { TtlCache } from "../router/cache.js";
@@ -225,5 +228,271 @@ describe("SearchRouter & CircuitBreaker", () => {
     });
     expect(res.providersUsed).toEqual(["duckduckgo"]);
     expect(res.results[0]?.title).toBe("Fallback Hit");
+  });
+
+  it("handles soft language+freshness compound filters, news synergy, weighted RRF, timeout attempt logging, and cache subset reuse", async () => {
+    const cache = new TtlCache(100);
+    const circuit = new CircuitBreaker(3, 30_000);
+    const seenInputs: Record<string, { language?: string | undefined }> = {};
+    let exaCalls = 0;
+
+    const router = new SearchRouter(
+      [
+        {
+          metadata: tavilyMetadata,
+          enabled: true,
+          priority: 100,
+          weight: 1,
+          timeoutMs: 5_000,
+          async execute(input) {
+            seenInputs.tavily = { language: input.language };
+            return {
+              output: {
+                items: [
+                  { title: "T1", url: "https://t1.dev", snippet: "tavily", publishedAt: "2026-12-01T00:00:00Z" },
+                  { title: "T2", url: "https://t2.dev", snippet: "tavily 2", publishedAt: "2026-12-01T00:00:00Z" },
+                  { title: "T3", url: "https://t3.dev", snippet: "tavily 3", publishedAt: "2026-12-01T00:00:00Z" }
+                ],
+                rawCount: 3
+              }
+            };
+          }
+        },
+        {
+          metadata: exaMetadata,
+          enabled: true,
+          priority: 100,
+          weight: 2,
+          timeoutMs: 5_000,
+          async execute(input) {
+            exaCalls += 1;
+            seenInputs.exa = { language: input.language };
+            return {
+              output: {
+                items: [
+                  { title: "E1", url: "https://e1.dev", snippet: "exa", publishedAt: "2026-12-02T00:00:00Z" },
+                  { title: "E2", url: "https://e2.dev", snippet: "exa 2", publishedAt: "2026-12-02T00:00:00Z" }
+                ],
+                rawCount: 2
+              }
+            };
+          }
+        },
+        {
+          metadata: anysearchMetadata,
+          enabled: true,
+          priority: 100,
+          weight: 1,
+          timeoutMs: 5_000,
+          async execute() {
+            return {
+              output: {
+                items: [{ title: "A1", url: "https://a1.dev", snippet: "any" }],
+                rawCount: 1
+              }
+            };
+          }
+        }
+      ],
+      { circuit, cache, autoMaxProviders: 2 }
+    );
+
+    // 1. Compound language=zh + freshness=month succeeds instead of throwing 400; non-language routes do not receive language
+    const compound = await router.search(
+      SearchRequestSchema.parse({
+        query: "Tailwind v4",
+        strategy: "auto",
+        language: "zh",
+        freshness: "month",
+        maxResults: 5
+      }),
+      { requestId: "compound-1" }
+    );
+    expect(compound.results.length).toBeGreaterThanOrEqual(4);
+    expect(seenInputs.tavily?.language).toBeUndefined();
+    expect(seenInputs.exa?.language).toBeUndefined();
+    // Weighted RRF: exa (weight 2) outranks tavily (weight 1)
+    expect(compound.results[0]?.normalizedUrl).toBe("https://e1.dev");
+
+    // 2. Cache subset reuse: maxResults=3 reuses cached 5-result entry without calling upstream again
+    const prevExaCalls = exaCalls;
+    const subset = await router.search(
+      SearchRequestSchema.parse({
+        query: "Tailwind v4",
+        strategy: "auto",
+        language: "zh",
+        freshness: "month",
+        maxResults: 3
+      }),
+      { requestId: "compound-2" }
+    );
+    expect(subset.cacheHit).toBe(true);
+    expect(subset.results).toHaveLength(3);
+    expect(exaCalls).toBe(prevExaCalls);
+
+    // 3. Cache miss when requesting more results than previously fetched
+    const superset = await router.search(
+      SearchRequestSchema.parse({
+        query: "Tailwind v4",
+        strategy: "auto",
+        language: "zh",
+        freshness: "month",
+        maxResults: 10
+      }),
+      { requestId: "compound-3" }
+    );
+    expect(superset.cacheHit).toBe(false);
+    expect(exaCalls).toBe(prevExaCalls + 1);
+
+    // 4. intent=news allows freshness-capable Exa to run alongside Tavily in auto mode
+    const newsRes = await router.search(
+      SearchRequestSchema.parse({
+        query: "latest AI news",
+        strategy: "auto",
+        intent: "news",
+        freshness: "day",
+        maxResults: 5
+      }),
+      { requestId: "news-1" }
+    );
+    expect(newsRes.providersUsed).toContain("tavily");
+    expect(newsRes.providersUsed).toContain("exa");
+
+    // 5. Hedged soft-timeout logs skipped timeout attempt without opening circuit breaker
+    const hedgeRouter = new SearchRouter(
+      [
+        {
+          metadata: keenableMetadata,
+          enabled: true,
+          priority: 90,
+          weight: 2,
+          timeoutMs: 5_000,
+          async execute() {
+            return { output: { items: [{ title: "K", url: "https://k.dev", snippet: "fast" }], rawCount: 1 } };
+          }
+        },
+        {
+          metadata: exaMetadata,
+          enabled: true,
+          priority: 100,
+          weight: 2,
+          timeoutMs: 5_000,
+          async execute(_input, opts) {
+            await new Promise((r) => setTimeout(r, 1_000));
+            if (opts.signal.aborted) throw new Error("aborted");
+            return { output: { items: [{ title: "E", url: "https://e.dev", snippet: "slow" }], rawCount: 1 } };
+          }
+        }
+      ],
+      { circuit: new CircuitBreaker(1, 30_000), autoSoftTimeoutMs: 50 }
+    );
+    const hedged = await hedgeRouter.search(
+      SearchRequestSchema.parse({ query: "hedge log", strategy: "auto" }),
+      { requestId: "hedge-log" }
+    );
+    expect(hedged.attempts).toHaveLength(2);
+    expect(hedged.attempts.find((a) => a.provider === "exa")).toMatchObject({
+      status: "skipped",
+      errorCode: "timeout"
+    });
+  });
+
+  it("maps inline site: operators to includeDomains, enforces -term exclusions, and relaxes empty Boolean queries", async () => {
+    let seenTavilyInput: { query: string; includeDomains: string[] } | undefined;
+    let seenKeenableQuery: string | undefined;
+    let anysearchCalls = 0;
+
+    const router = new SearchRouter(
+      [
+        {
+          metadata: tavilyMetadata,
+          enabled: true,
+          priority: 100,
+          weight: 1,
+          timeoutMs: 5_000,
+          async execute(input) {
+            seenTavilyInput = { query: input.query, includeDomains: [...input.includeDomains] };
+            return {
+              output: {
+                items: [
+                  { title: "Excluded", url: "https://github.com/egoist/mygo-cloudmusic", snippet: "wrong" },
+                  { title: "Melodia", url: "https://github.com/rinchao0721/Melodia", snippet: "ok" }
+                ],
+                rawCount: 2
+              }
+            };
+          }
+        },
+        {
+          metadata: keenableMetadata,
+          enabled: true,
+          priority: 100,
+          weight: 1,
+          timeoutMs: 5_000,
+          async execute(input) {
+            seenKeenableQuery = input.query;
+            return {
+              output: {
+                items: [{ title: "Keenable Melodia", url: "https://github.com/rinchao0721/Melodia/tags", snippet: "tags" }],
+                rawCount: 1
+              }
+            };
+          }
+        }
+      ],
+      { circuit: new CircuitBreaker(), autoMaxProviders: 2 }
+    );
+
+    const inlineRes = await router.search(
+      SearchRequestSchema.parse({
+        query: "site:github.com/rinchao0721/Melodia -mygo-cloudmusic",
+        strategy: "auto",
+        maxResults: 5
+      }),
+      { requestId: "inline-op" }
+    );
+    expect(seenTavilyInput).toEqual({
+      query: "rinchao0721/Melodia -mygo-cloudmusic",
+      includeDomains: ["github.com"]
+    });
+    expect(seenKeenableQuery).toBe("site:github.com/rinchao0721/Melodia -mygo-cloudmusic");
+    expect(inlineRes.results.some((r) => r.url.includes("mygo-cloudmusic"))).toBe(false);
+    expect(inlineRes.results).toHaveLength(2);
+
+    // Boolean empty-result relaxation fallback
+    const relaxRouter = new SearchRouter(
+      [
+        {
+          metadata: anysearchMetadata,
+          enabled: true,
+          priority: 100,
+          weight: 1,
+          timeoutMs: 5_000,
+          async execute(input) {
+            anysearchCalls += 1;
+            if (input.query.includes('"')) {
+              return { output: { items: [], rawCount: 0 } };
+            }
+            return {
+              output: {
+                items: [{ title: "Relaxed Hit", url: "https://github.com/Netease/like", snippet: "found" }],
+                rawCount: 1
+              }
+            };
+          }
+        }
+      ],
+      { circuit: new CircuitBreaker() }
+    );
+
+    const relaxedRes = await relaxRouter.search(
+      SearchRequestSchema.parse({
+        query: '"NeteaseCloudMusicApi" "eapi" OR "weapi"',
+        strategy: "auto"
+      }),
+      { requestId: "relax-1" }
+    );
+    expect(anysearchCalls).toBe(2);
+    expect(relaxedRes.results[0]?.title).toBe("Relaxed Hit");
   });
 });

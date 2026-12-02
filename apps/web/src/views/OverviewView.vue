@@ -9,6 +9,7 @@ import StatusBadge from "@/components/StatusBadge.vue";
 
 interface OverviewData {
   publicOrigin: string;
+  mcpPath?: string;
   mcpEndpoint: string;
   enabledProviders: number;
   totalProviders: number;
@@ -38,9 +39,38 @@ const providers = ref<ProviderSummary[]>([]);
 const loading = ref(false);
 const activeTab = ref<"codex" | "claude" | "mcp" | "curl">("codex");
 
+const resolvedOrigin = computed(() => {
+  const browserOrigin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin.replace(/\/$/, "")
+      : "";
+  const serverOrigin = overview.value?.publicOrigin?.replace(/\/$/, "") ?? "";
+  if (import.meta.env.DEV && serverOrigin) {
+    return serverOrigin;
+  }
+  return browserOrigin || serverOrigin || "http://localhost:8080";
+});
+
+const resolvedMcpEndpoint = computed(() => {
+  let mcpPath = overview.value?.mcpPath;
+  if (!mcpPath && overview.value?.mcpEndpoint) {
+    try {
+      mcpPath = new URL(overview.value.mcpEndpoint).pathname;
+    } catch {
+      mcpPath = "/mcp";
+    }
+  }
+  const normalizedPath = mcpPath
+    ? mcpPath.startsWith("/")
+      ? mcpPath
+      : `/${mcpPath}`
+    : "/mcp";
+  return `${resolvedOrigin.value}${normalizedPath}`;
+});
+
 const currentSnippet = computed(() => {
-  const endpoint = overview.value?.mcpEndpoint ?? "http://localhost:8080/mcp";
-  const origin = overview.value?.publicOrigin ?? "http://localhost:8080";
+  const endpoint = resolvedMcpEndpoint.value;
+  const origin = resolvedOrigin.value;
   switch (activeTab.value) {
     case "codex":
       return `# ~/.codex/config.toml\n[mcp_servers.searchhub]\nurl = "${endpoint}"\nbearer_token_env_var = "SEARCHHUB_TOKEN"`;
@@ -120,7 +150,7 @@ onMounted(load);
           <div>
             <h2 class="card-title">快速接入 Agent</h2>
             <p class="card-desc">
-              MCP 地址：<span class="mono">{{ overview?.mcpEndpoint ?? "-" }}</span>
+              MCP 地址：<span class="mono">{{ resolvedMcpEndpoint }}</span>
             </p>
           </div>
           <div class="row-inline">

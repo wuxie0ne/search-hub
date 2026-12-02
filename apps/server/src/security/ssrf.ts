@@ -2,6 +2,7 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
+import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import { Readability } from "@mozilla/readability";
 import { load } from "cheerio";
 import { parseHTML } from "linkedom";
@@ -191,17 +192,82 @@ export async function requestPublicHttp(options: {
       }
       chunks.push(buf);
     }
+    const rawBody = Buffer.concat(chunks);
+    const encoding = String(res.headers["content-encoding"] ?? "")
+      .toLowerCase()
+      .split(",")[0]
+      ?.trim();
+    let body = rawBody;
+    if (encoding === "gzip" || encoding === "x-gzip") {
+      try {
+        body = gunzipSync(rawBody, { maxOutputLength: maxBytes });
+      } catch {
+        body = rawBody;
+      }
+    } else if (encoding === "deflate") {
+      try {
+        body = inflateSync(rawBody, { maxOutputLength: maxBytes });
+      } catch {
+        body = rawBody;
+      }
+    } else if (encoding === "br") {
+      try {
+        body = brotliDecompressSync(rawBody, { maxOutputLength: maxBytes });
+      } catch {
+        body = rawBody;
+      }
+    }
+
     return {
       status: res.statusCode ?? 500,
       url: current.toString(),
       headers: res.headers,
-      body: Buffer.concat(chunks)
+      body
     };
   }
   throw new Error("Too many redirects");
 }
 
+const GITHUB_RAW_TEXT_EXT = /\.(?:md|mdx|txt|ts|tsx|js|jsx|mjs|cjs|py|go|rs|json|ya?ml|toml|sql|sh|css|html|xml)$/i;
+const GITHUB_RAW_BASENAME = /^(?:Dockerfile|Makefile|LICENSE|README(?:\.[^.]+)?|\.env\.example)$/i;
+
+/** Convert a GitHub `/blob/` text/code file URL to its `raw.githubusercontent.com` counterpart. */
+export function toGithubRawUrl(rawUrl: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.hostname.toLowerCase() !== "github.com") return null;
+  const match = /^\/([^/]+)\/([^/]+)\/blob\/([^/]+)\/(.+)$/.exec(parsed.pathname);
+  if (!match) return null;
+  const [, owner, repo, ref, filePath] = match;
+  if (!filePath) return null;
+  const basename = filePath.split("/").pop() ?? "";
+  if (!GITHUB_RAW_TEXT_EXT.test(filePath) && !GITHUB_RAW_BASENAME.test(basename)) {
+    return null;
+  }
+  return `https://raw.githubusercontent.com/${owner}/${repo}/${ref}/${filePath}`;
+}
+
+function cleanGithubMarkdown(raw: string): string {
+  return raw
+    .replace(/<a\b[^>]*>[\s\S]*?#gh-(?:dark|light)-mode-only[\s\S]*?<\/a>/gi, "")
+    .replace(/<img\b[^>]*#gh-(?:dark|light)-mode-only[^>]*>/gi, "")
+    .replace(/!\[[^\]]*\]\([^)]*#gh-(?:dark|light)-mode-only[^)]*\)/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export function htmlToCleanMarkdown(rawHtml: string, url: string): { title?: string; markdown: string } {
+  const $raw = load(rawHtml);
+  const rawTitleFallback =
+    $raw("title").first().text().trim() ||
+    $raw('meta[property="og:title"]').attr("content")?.trim() ||
+    $raw("h1").first().text().trim() ||
+    undefined;
+
   let extractedTitle: string | undefined;
   let contentHtml = rawHtml;
   try {
@@ -218,11 +284,33 @@ export function htmlToCleanMarkdown(rawHtml: string, url: string): { title?: str
 
   const $ = load(contentHtml);
   if (!extractedTitle) {
-    extractedTitle = $("title").first().text().trim() || undefined;
+    extractedTitle =
+      $("title").first().text().trim() ||
+      $("h1").first().text().trim() ||
+      rawTitleFallback;
   }
   $(
-    "script, style, noscript, iframe, svg, nav, footer, header, aside, .ads, .cookie-banner, [role='navigation'], [role='banner'], [role='contentinfo']"
+    "script, style, noscript, iframe, svg, nav, footer, header, aside, .ads, .cookie-banner, .linenos, .linenodiv, td.linenos, [role='navigation'], [role='banner'], [role='contentinfo'], img[src^='data:image/'], img[src*='#gh-dark-mode-only'], img[src*='#gh-light-mode-only']"
   ).remove();
+
+  // Propagate language-* class onto <code> inside highlight/MkDocs blocks before attribute stripping
+  $("pre").each((_, pre) => {
+    const $pre = $(pre);
+    const $code = $pre.find("code").first();
+    if ($code.length === 0) return;
+    const sources = [
+      $code.attr("class") ?? "",
+      $pre.attr("class") ?? "",
+      $pre.closest("div[class*='language-'], div.highlight").attr("class") ?? ""
+    ];
+    for (const cls of sources) {
+      const match = /\blanguage-([a-zA-Z0-9_+-]+)\b/.exec(cls);
+      if (match) {
+        $code.addClass(`language-${match[1]}`);
+        break;
+      }
+    }
+  });
 
   $("*").each((_, el) => {
     const attribs = (el as { attribs?: Record<string, string> }).attribs;
@@ -245,9 +333,24 @@ export function htmlToCleanMarkdown(rawHtml: string, url: string): { title?: str
     filter: (node) => node.nodeName === "A" && !node.getAttribute("href"),
     replacement: (content) => content
   });
+  turndown.addRule("noAnchorNoise", {
+    filter: (node) => {
+      if (node.nodeName !== "A") return false;
+      const text = (node.textContent ?? "").replace(/[\u200B-\u200D\uFEFF\s]/g, "");
+      if (!text) {
+        const hasNamedImg = Array.from(node.querySelectorAll("img")).some((img) =>
+          Boolean(img.getAttribute("alt")?.trim())
+        );
+        return !hasNamedImg;
+      }
+      return /^[#¶§]+$/.test(text);
+    },
+    replacement: () => ""
+  });
 
   const markdown = turndown
     .turndown($.html())
+    .replace(/\[[\u200B-\u200D\uFEFF\s]*\]\([^)]*\)/g, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
@@ -257,17 +360,53 @@ export function htmlToCleanMarkdown(rawHtml: string, url: string): { title?: str
   };
 }
 
+const DEFAULT_FETCH_HEADERS: Record<string, string> = {
+  "User-Agent":
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  Accept: "text/html,application/xhtml+xml,text/markdown,text/plain;q=0.9,*/*;q=0.8",
+  "Accept-Language": "en-US,en;q=0.9,zh-CN;q=0.8",
+  "Accept-Encoding": "gzip, deflate, br"
+};
+
 export async function fetchPublicText(
   url: string,
   options: { maxCharacters: number; timeoutMs: number; signal?: AbortSignal }
 ): Promise<{ url: string; title?: string; content: string; truncated: boolean; fetchedAt: string }> {
+  const rawGithubUrl = toGithubRawUrl(url);
+  if (rawGithubUrl) {
+    try {
+      const rawRes = await requestPublicHttp({
+        url: rawGithubUrl,
+        method: "GET",
+        headers: DEFAULT_FETCH_HEADERS,
+        timeoutMs: options.timeoutMs,
+        maxBytes: 2 * 1024 * 1024,
+        ...(options.signal ? { signal: options.signal } : {})
+      });
+      const rawCt = String(rawRes.headers["content-type"] ?? "").toLowerCase();
+      if (rawRes.status >= 200 && rawRes.status < 300 && !rawCt.includes("html")) {
+        const rawText = cleanGithubMarkdown(rawRes.body.toString("utf8"));
+        const parsedOrig = new URL(url);
+        const parts = parsedOrig.pathname.split("/").filter(Boolean);
+        const repoTitle = parts.length >= 5 ? `${parts[1]}/${parts.slice(4).join("/")}` : undefined;
+        const truncated = rawText.length > options.maxCharacters;
+        return {
+          url: rawRes.url,
+          ...(repoTitle ? { title: repoTitle } : {}),
+          content: rawText.slice(0, options.maxCharacters),
+          truncated,
+          fetchedAt: new Date().toISOString()
+        };
+      }
+    } catch {
+      // Fall back to fetching the original HTML URL
+    }
+  }
+
   const res = await requestPublicHttp({
     url,
     method: "GET",
-    headers: {
-      "User-Agent": "SearchHub/0.2 (+https://github.com/searchhub)",
-      Accept: "text/html, text/plain, text/markdown, application/json;q=0.9"
-    },
+    headers: DEFAULT_FETCH_HEADERS,
     timeoutMs: options.timeoutMs,
     maxBytes: 2 * 1024 * 1024,
     ...(options.signal ? { signal: options.signal } : {})

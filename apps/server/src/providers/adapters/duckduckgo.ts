@@ -65,9 +65,15 @@ export class DuckDuckGoAdapter implements ProviderAdapter {
 
   async search(input: SearchRequest, context: ProviderContext): Promise<ProviderSearchOutput> {
     assertSupportedFilters(this.metadata, input);
+    const includeExpr =
+      input.includeDomains.length === 1
+        ? [`site:${input.includeDomains[0]}`]
+        : input.includeDomains.length > 1
+          ? [`(${input.includeDomains.map((d) => `site:${d}`).join(" OR ")})`]
+          : [];
     const query = [
       input.query,
-      ...input.includeDomains.map((d) => `site:${d}`),
+      ...includeExpr,
       ...input.excludeDomains.map((d) => `-site:${d}`)
     ].join(" ");
 
