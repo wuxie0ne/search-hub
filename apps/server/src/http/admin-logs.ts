@@ -53,7 +53,8 @@ export function createAdminLogsAndSettingsRoutes(container: AppContainer): Hono<
   });
 
   app.get("/logs", async (c) => {
-    const limit = Math.min(200, Math.max(1, Number(c.req.query("limit") ?? "50")));
+    const rawLimit = Number(c.req.query("limit") ?? "50");
+    const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.trunc(rawLimit))) : 50;
     const rows = await container.db
       .select()
       .from(searchLogs)

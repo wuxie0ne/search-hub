@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { ElMessage } from "element-plus";
 import { request } from "@/api";
 import AppIcon from "@/components/AppIcon.vue";
 import StatusBadge from "@/components/StatusBadge.vue";
@@ -56,6 +57,8 @@ async function load() {
   try {
     const res = await request<{ logs: LogItem[] }>("/api/admin/v1/logs?limit=150");
     logs.value = res.logs;
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "Failed to load logs");
   } finally {
     loading.value = false;
   }

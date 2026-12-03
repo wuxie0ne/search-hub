@@ -44,7 +44,3 @@ run = "pnpm check"
 [tasks."bench:extract"]
 description = "Extract high-value multi-search benchmark cases from local search logs or session transcripts"
 run = "tsx scripts/extract-benchmark-cases.ts --db ./data/searchhub.db --markdown"
-
-[tasks."secrets:rotate"]
-description = "Re-encrypt provider credentials with ENCRYPTION_KEY_VERSION while the app is stopped"
-run = "tsx scripts/rotate-encryption-keys.ts"

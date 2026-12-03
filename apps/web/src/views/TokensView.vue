@@ -35,6 +35,8 @@ async function load() {
   try {
     const res = await request<{ tokens: TokenItem[] }>("/api/admin/v1/tokens");
     tokens.value = res.tokens;
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "Failed to load tokens");
   } finally {
     loading.value = false;
   }

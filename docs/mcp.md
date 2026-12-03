@@ -18,7 +18,7 @@ The HTTP transport validates Origin, Host/Origin rebinding settings, body size, 
 | `search_many`             | 1-5 independent directions                    | `search:read`    | May consume quota for each query            |
 | `fetch_url`               | Inspect one public source                     | `fetch:read`     | No search quota; fetch cache may satisfy it |
 | `fetch_many`              | Inspect 1-5 public sources concurrently       | `fetch:read`     | Up to five fetches                          |
-| `get_search_capabilities` | Discover types, filters, providers, limits    | `providers:read` | No upstream call                            |
+| `get_capabilities`        | Discover types, filters, providers, limits    | `providers:read` | No upstream call                            |
 | `get_provider_status`     | Sanitized health, latency, quota availability | `providers:read` | No upstream call                            |
 
 `research` is reserved for phase two. It must execute a bounded multi-step workflow rather than wrapping one search.

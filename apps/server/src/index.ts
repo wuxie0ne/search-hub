@@ -34,7 +34,10 @@ async function main() {
   const shutdown = async () => {
     stopRetention();
     await mcpManager.closeAll();
-    server.close();
+    await Promise.race([
+      new Promise<void>((resolve) => server.close(() => resolve())),
+      new Promise<void>((resolve) => setTimeout(resolve, 5_000))
+    ]);
     container.sqlite.close();
     process.exit(0);
   };
