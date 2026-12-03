@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, resolve } from "node:path";
+import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type { AppContainer } from "../app/container.js";
@@ -83,7 +84,7 @@ export function createApp(container: AppContainer) {
       const parsedBody =
         c.req.method === "POST" ? await c.req.json().catch(() => undefined) : undefined;
       await mcpManager.handle(env.incoming, env.outgoing, principal, parsedBody);
-      return c.body(null);
+      return RESPONSE_ALREADY_SENT;
     });
   }
 

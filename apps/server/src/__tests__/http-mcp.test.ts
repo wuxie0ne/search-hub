@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { serve, type ServerType } from "@hono/node-server";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createContainer, type AppContainer } from "../app/container.js";
 import type { AppConfig } from "../config.js";
@@ -11,6 +13,7 @@ import { tavilyMetadata } from "../providers/adapters/tavily.js";
 describe("HTTP API integration", () => {
   let container: AppContainer;
   let app: ReturnType<typeof createApp>["app"];
+  let mcpManager: ReturnType<typeof createApp>["mcpManager"];
 
   beforeAll(async () => {
     const config: AppConfig = {
@@ -36,7 +39,7 @@ describe("HTTP API integration", () => {
       WEB_ROOT: "/nonexistent"
     };
     container = await createContainer(config, createLogger("silent"));
-    ({ app } = createApp(container));
+    ({ app, mcpManager } = createApp(container));
   });
 
   afterAll(() => {
@@ -170,6 +173,131 @@ describe("HTTP API integration", () => {
     } finally {
       await mcpClient.close();
       await mcpServer.close();
+    }
+  });
+
+  it("handles Streamable HTTP MCP requests over Node server without ERR_HTTP_HEADERS_SENT", async () => {
+    container.router.updateRoutes([
+      {
+        metadata: tavilyMetadata,
+        enabled: true,
+        priority: 100,
+        weight: 1,
+        timeoutMs: 5_000,
+        async execute() {
+          return {
+            output: {
+              items: [
+                {
+                  title: "HTTP MCP Result",
+                  url: "https://example.com/http-mcp",
+                  snippet: "Verified via Node adapter"
+                }
+              ],
+              rawCount: 1
+            }
+          };
+        }
+      }
+    ]);
+
+    const loginRes = await app.request("/api/admin/v1/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "StrongPassword123!" })
+    });
+    expect(loginRes.status).toBe(200);
+    const cookie = loginRes.headers.get("set-cookie")?.split(";")[0]!;
+
+    const createToken = async (name: string) => {
+      const res = await app.request("/api/admin/v1/tokens", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ name, scopes: ["search:read", "providers:read"], rpmLimit: 60 })
+      });
+      expect(res.status).toBe(201);
+      const json = (await res.json()) as { token: { plaintextToken: string } };
+      return json.token.plaintextToken;
+    };
+
+    const token1 = await createToken("mcp-http-1");
+    const token2 = await createToken("mcp-http-2");
+
+    const unexpectedErrors: unknown[] = [];
+    const onUncaught = (err: unknown) => unexpectedErrors.push(err);
+    const onUnhandled = (err: unknown) => unexpectedErrors.push(err);
+    process.on("uncaughtException", onUncaught);
+    process.on("unhandledRejection", onUnhandled);
+
+    let server: ServerType | undefined;
+    let mcpClient: Client | undefined;
+    let transport: StreamableHTTPClientTransport | undefined;
+
+    try {
+      const started = await new Promise<{ server: ServerType; port: number }>((resolve) => {
+        const s = serve(
+          { fetch: app.fetch, hostname: "127.0.0.1", port: 0 },
+          (info) => resolve({ server: s, port: info.port })
+        );
+      });
+      server = started.server;
+      const mcpUrl = new URL(`http://127.0.0.1:${started.port}/mcp`);
+
+      transport = new StreamableHTTPClientTransport(mcpUrl, {
+        requestInit: {
+          headers: { Authorization: `Bearer ${token1}` }
+        }
+      });
+      mcpClient = new Client({ name: "http-test-client", version: "1.0.0" });
+      await mcpClient.connect(transport);
+
+      const tools = await mcpClient.listTools();
+      expect(tools.tools.some((t) => t.name === "search_web")).toBe(true);
+
+      const callRes = await mcpClient.callTool({
+        name: "search_web",
+        arguments: { query: "http mcp test" }
+      });
+      const data = callRes.structuredContent as { results: Array<{ title: string }> };
+      expect(data.results[0]?.title).toBe("HTTP MCP Result");
+
+      const sessionId = transport.sessionId;
+      expect(sessionId).toBeTruthy();
+
+      const badSessionRes = await fetch(mcpUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token1}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "Mcp-Session-Id": "non-existent-session"
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
+      });
+      expect(badSessionRes.status).toBe(400);
+
+      const crossTokenRes = await fetch(mcpUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token2}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "Mcp-Session-Id": sessionId!
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })
+      });
+      expect(crossTokenRes.status).toBe(403);
+
+      expect(unexpectedErrors).toEqual([]);
+    } finally {
+      process.off("uncaughtException", onUncaught);
+      process.off("unhandledRejection", onUnhandled);
+      await mcpClient?.close().catch(() => undefined);
+      await transport?.close().catch(() => undefined);
+      await mcpManager.closeAll();
+      if (server) {
+        await new Promise<void>((resolve) => server!.close(() => resolve()));
+      }
     }
   });
 });
