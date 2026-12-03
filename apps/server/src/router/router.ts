@@ -222,7 +222,13 @@ export class SearchRouter {
     const attempts: AttemptRecord[] = [];
     const weightedLists: WeightedResultList[] = [];
     const providersUsed: string[] = [];
-    const countCollected = () => weightedLists.reduce((acc, l) => acc + l.items.length, 0);
+    const countCollected = () => {
+      const seen = new Set<string>();
+      for (const list of weightedLists) {
+        for (const item of list.items) seen.add(item.normalizedUrl);
+      }
+      return seen.size;
+    };
 
     const runOne = async (
       route: ProviderRoute,

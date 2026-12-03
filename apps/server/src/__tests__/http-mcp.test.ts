@@ -121,7 +121,8 @@ describe("HTTP API integration", () => {
               items: Array.from({ length: 8 }, (_, idx) => ({
                 title: `Result ${idx + 1}`,
                 url: `https://github.com/org/repo/issues/${idx + 1}`,
-                snippet: `Snippet ${idx + 1}`
+                snippet: `Snippet ${idx + 1}`,
+                content: `Body ${idx + 1}`
               })),
               rawCount: 8
             }
@@ -144,15 +145,26 @@ describe("HTTP API integration", () => {
       expect(compactData.attempts).toBeUndefined();
       expect((compactData.results as Array<Record<string, unknown>>)).toHaveLength(5);
       expect((compactData.results as Array<Record<string, unknown>>)[0]?.normalizedUrl).toBeUndefined();
+      expect((compactData.results as Array<Record<string, unknown>>)[0]?.content).toBeUndefined();
       expect(recordedRequests[0]?.maxResults).toBe(5);
+
+      const compactWithContentRes = await mcpClient.callTool({
+        name: "search_web",
+        arguments: { query: "compact content test", includeContent: true }
+      });
+      const compactWithContentData = compactWithContentRes.structuredContent as Record<string, unknown>;
+      expect(compactWithContentData.attempts).toBeUndefined();
+      expect((compactWithContentData.results as Array<Record<string, unknown>>)[0]?.normalizedUrl).toBeUndefined();
+      expect((compactWithContentData.results as Array<Record<string, unknown>>)[0]?.content).toBe("Body 1");
 
       const verboseRes = await mcpClient.callTool({
         name: "search_web",
-        arguments: { query: "verbose test", maxResults: 3, verbose: true }
+        arguments: { query: "verbose test", maxResults: 3, includeContent: true, verbose: true }
       });
       const verboseData = verboseRes.structuredContent as Record<string, unknown>;
       expect(Array.isArray(verboseData.attempts)).toBe(true);
       expect((verboseData.results as Array<Record<string, unknown>>)).toHaveLength(3);
+      expect((verboseData.results as Array<Record<string, unknown>>)[0]?.content).toBe("Body 1");
 
       const manyRes = await mcpClient.callTool({
         name: "search_many",
