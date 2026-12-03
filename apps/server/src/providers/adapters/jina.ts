@@ -53,7 +53,7 @@ export class JinaAdapter implements ProviderAdapter {
           "Content-Type": "application/json",
           Accept: "application/json",
           Authorization: `Bearer ${apiKey}`,
-          "X-Respond-With": "no-content"
+          ...(input.includeContent ? {} : { "X-Respond-With": "no-content" })
         },
         body: {
           q: input.query,
@@ -86,7 +86,7 @@ export class JinaAdapter implements ProviderAdapter {
         title: str(r.title) ?? itemUrl,
         url: itemUrl,
         snippet: str(r.description) ?? str(r.content)?.slice(0, 400) ?? "",
-        ...(str(r.content) ? { content: str(r.content) } : {}),
+        ...(input.includeContent && str(r.content) ? { content: str(r.content) } : {}),
         ...(str(r.publishedTime) ? { publishedAt: str(r.publishedTime) } : {})
       });
     }

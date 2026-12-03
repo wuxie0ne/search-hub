@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  filterByDomains,
   filterNegativeTerms,
   normalizeProviderResults,
   parseInlineQueryOperators,
@@ -221,6 +222,7 @@ export class SearchRouter {
     const attempts: AttemptRecord[] = [];
     const weightedLists: WeightedResultList[] = [];
     const providersUsed: string[] = [];
+    const countCollected = () => weightedLists.reduce((acc, l) => acc + l.items.length, 0);
 
     const runOne = async (
       route: ProviderRoute,
@@ -247,9 +249,15 @@ export class SearchRouter {
           requestId: options.requestId,
           signal: execSignal
         });
-        const normalized = filterNegativeTerms(
-          normalizeProviderResults(route.metadata.id, output.items),
-          routeOps.negativeTerms
+        const normalized = filterByDomains(
+          filterNegativeTerms(
+            normalizeProviderResults(route.metadata.id, output.items, {
+              includeContent: overrideInput.includeContent
+            }),
+            routeOps.negativeTerms
+          ),
+          [...overrideInput.includeDomains, ...routeOps.includeDomains],
+          [...overrideInput.excludeDomains, ...routeOps.excludeDomains]
         );
         const latencyMs = Math.round(performance.now() - t0);
         this.#circuit.recordSuccess(route.metadata.id);
@@ -263,6 +271,9 @@ export class SearchRouter {
         if (normalized.length > 0) providersUsed.push(route.metadata.id);
         return normalized;
       } catch (error) {
+        if (options.signal?.aborted) {
+          return [];
+        }
         const latencyMs = Math.round(performance.now() - t0);
         const failure = error instanceof ProviderError ? error.failure : undefined;
         const isTimeout =
@@ -292,6 +303,16 @@ export class SearchRouter {
         }))
       );
       for (const l of lists) if (l.items.length > 0) weightedLists.push(l);
+      if (countCollected() < input.minResults && candidates.length > this.#parallelMaxProviders) {
+        for (const route of candidates.slice(this.#parallelMaxProviders)) {
+          if (options.signal?.aborted || timeoutSignal.aborted) break;
+          const list = await runOne(route);
+          if (list.length > 0) {
+            weightedLists.push({ items: list, weight: route.weight });
+            if (countCollected() >= input.minResults) break;
+          }
+        }
+      }
     } else if (input.strategy === "auto" && candidates.length > 1) {
       const batch = candidates.slice(0, this.#autoMaxProviders);
       const hedgeController = new AbortController();
@@ -321,9 +342,15 @@ export class SearchRouter {
             requestId: options.requestId,
             signal: execSignal
           });
-          const normalized = filterNegativeTerms(
-            normalizeProviderResults(route.metadata.id, output.items),
-            inlineOps.negativeTerms
+          const normalized = filterByDomains(
+            filterNegativeTerms(
+              normalizeProviderResults(route.metadata.id, output.items, {
+                includeContent: input.includeContent
+              }),
+              inlineOps.negativeTerms
+            ),
+            [...input.includeDomains, ...inlineOps.includeDomains],
+            [...input.excludeDomains, ...inlineOps.excludeDomains]
           );
           const latencyMs = Math.round(performance.now() - t0);
           settled.add(route.metadata.id);
@@ -341,7 +368,8 @@ export class SearchRouter {
           }
           return normalized;
         } catch (error) {
-          if (hedgeController.signal.aborted) {
+          if (hedgeController.signal.aborted || options.signal?.aborted) {
+            settled.add(route.metadata.id);
             return [];
           }
           settled.add(route.metadata.id);
@@ -370,7 +398,7 @@ export class SearchRouter {
         setTimeout(() => resolve("soft_timeout"), this.#autoSoftTimeoutMs)
       );
       const race = await Promise.race([allDone.then(() => "done" as const), softTimer]);
-      const totalCollected = weightedLists.reduce((acc, l) => acc + l.items.length, 0);
+      const totalCollected = countCollected();
       if (race === "soft_timeout" && totalCollected >= input.minResults) {
         hedgeController.abort();
         for (const route of batch) {
@@ -390,13 +418,14 @@ export class SearchRouter {
         await allDone;
       }
 
-      // If primary hedged batch yielded 0 results (e.g. quota exhausted), cascade to remaining fallback routes
-      if (weightedLists.length === 0 && candidates.length > this.#autoMaxProviders) {
+      // If primary hedged batch yielded fewer than minResults, cascade to remaining fallback routes
+      if (countCollected() < input.minResults && candidates.length > this.#autoMaxProviders) {
         for (const route of candidates.slice(this.#autoMaxProviders)) {
+          if (options.signal?.aborted || timeoutSignal.aborted) break;
           const list = await runOne(route);
           if (list.length > 0) {
             weightedLists.push({ items: list, weight: route.weight });
-            if (list.length >= input.minResults) break;
+            if (countCollected() >= input.minResults) break;
           }
         }
       }

@@ -61,6 +61,14 @@ async function searchKeylessExaMcp(
   input: SearchRequest,
   context: ProviderContext
 ): Promise<ProviderSearchOutput> {
+  if (input.freshness || input.includeDomains.length > 0 || input.excludeDomains.length > 0) {
+    throw new ProviderError({
+      code: "unsupported_filters",
+      message: "Exa keyless mode does not support freshness or domain filters",
+      retryable: false,
+      affectsCredential: false
+    });
+  }
   const endpoint = resolveEndpoint(context.endpoint, EXA_MCP_ENDPOINT);
   const client = new Client({ name: "searchhub", version: "0.2.0" });
   const transport = new StreamableHTTPClientTransport(new URL(endpoint));

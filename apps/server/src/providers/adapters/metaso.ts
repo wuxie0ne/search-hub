@@ -75,7 +75,7 @@ export class MetasoAdapter implements ProviderAdapter {
         title: str(r.title) ?? itemUrl,
         url: itemUrl,
         snippet: str(r.snippet) ?? "",
-        ...(str(r.content) ? { content: str(r.content) } : {}),
+        ...(input.includeContent && str(r.content) ? { content: str(r.content) } : {}),
         ...(str(r.date) ? { publishedAt: str(r.date) } : {}),
         ...(str(r.author) ? { author: str(r.author) } : {})
       });

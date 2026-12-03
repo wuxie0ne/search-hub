@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_CONTENT_MAX_CHARS } from "../core/normalizer.js";
 import { ProviderError, SearchRequestSchema } from "../core/types.js";
 import { KeyPoolCoordinator, type CredentialCandidate } from "../keypool/coordinator.js";
 import { anysearchMetadata } from "../providers/adapters/anysearch.js";
@@ -494,5 +495,118 @@ describe("SearchRouter & CircuitBreaker", () => {
     );
     expect(anysearchCalls).toBe(2);
     expect(relaxedRes.results[0]?.title).toBe("Relaxed Hit");
+  });
+
+  it("cascades on insufficient minResults, enforces inline site filters, skips circuit failure on client abort, and respects includeContent", async () => {
+    const circuit = new CircuitBreaker(2, 30_000);
+    let fallbackCalled = false;
+
+    const router = new SearchRouter(
+      [
+        {
+          metadata: tavilyMetadata,
+          enabled: true,
+          priority: 100,
+          weight: 1,
+          timeoutMs: 5_000,
+          async execute() {
+            return {
+              output: {
+                items: [
+                  {
+                    title: "Primary",
+                    url: "https://github.com/org/repo",
+                    snippet: "match",
+                    content: "X".repeat(DEFAULT_CONTENT_MAX_CHARS + 500)
+                  },
+                  {
+                    title: "Excluded",
+                    url: "https://evil.example/offsite",
+                    snippet: "offsite"
+                  }
+                ],
+                rawCount: 2
+              }
+            };
+          }
+        },
+        {
+          metadata: anysearchMetadata,
+          enabled: true,
+          priority: 200,
+          weight: 1,
+          timeoutMs: 5_000,
+          async execute() {
+            fallbackCalled = true;
+            return {
+              output: {
+                items: [
+                  { title: "Fallback 1", url: "https://github.com/org/two", snippet: "two" },
+                  { title: "Fallback 2", url: "https://github.com/org/three", snippet: "three" }
+                ],
+                rawCount: 2
+              }
+            };
+          }
+        }
+      ],
+      { circuit, autoMaxProviders: 1 }
+    );
+
+    const minRes = await router.search(
+      SearchRequestSchema.parse({
+        query: "repo site:github.com",
+        strategy: "auto",
+        minResults: 3,
+        includeContent: false
+      }),
+      { requestId: "reg-1" }
+    );
+    expect(fallbackCalled).toBe(true);
+    expect(minRes.results.every((r) => r.normalizedUrl.startsWith("https://github.com/"))).toBe(true);
+    expect(minRes.results[0]?.content).toBeUndefined();
+
+    const withContent = await router.search(
+      SearchRequestSchema.parse({
+        query: "repo",
+        strategy: "single",
+        providers: ["tavily"],
+        includeContent: true
+      }),
+      { requestId: "reg-2" }
+    );
+    expect(withContent.results[0]?.content?.length).toBeLessThanOrEqual(DEFAULT_CONTENT_MAX_CHARS + 3);
+
+    const abortRouter = new SearchRouter(
+      [
+        {
+          metadata: tavilyMetadata,
+          enabled: true,
+          priority: 100,
+          weight: 1,
+          timeoutMs: 5_000,
+          async execute(_input, opts) {
+            return await new Promise((_, reject) => {
+              opts.signal.addEventListener("abort", () => {
+                const err = new Error("Aborted");
+                err.name = "AbortError";
+                reject(err);
+              });
+            });
+          }
+        }
+      ],
+      { circuit }
+    );
+
+    for (let i = 0; i < 3; i++) {
+      const ac = new AbortController();
+      setTimeout(() => ac.abort(), 5);
+      await abortRouter.search(
+        SearchRequestSchema.parse({ query: "abort", strategy: "single", providers: ["tavily"] }),
+        { requestId: `abort-${i}`, signal: ac.signal }
+      );
+    }
+    expect(circuit.snapshot("tavily").state).toBe("closed");
   });
 });

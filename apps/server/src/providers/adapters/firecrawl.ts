@@ -81,7 +81,7 @@ export class FirecrawlAdapter implements ProviderAdapter {
         title: str(r.title) ?? itemUrl,
         url: itemUrl,
         snippet: str(r.description) ?? str(r.markdown)?.slice(0, 400) ?? "",
-        ...(str(r.markdown) ? { content: str(r.markdown) } : {})
+        ...(input.includeContent && str(r.markdown) ? { content: str(r.markdown) } : {})
       });
     }
     return { items: items.slice(0, input.maxResults), rawCount: rows.length };

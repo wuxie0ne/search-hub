@@ -5,6 +5,34 @@ import { requestPublicHttp } from "../../security/ssrf.js";
 import { assertSupportedFilters, resolveEndpoint, type ProviderAdapter, type ProviderContext, type ProviderSearchOutput } from "../base.js";
 
 const FRESHNESS = { day: "d", week: "w", month: "m", year: "y" } as const;
+const REGION_KL: Record<string, string> = {
+  us: "us-en",
+  uk: "uk-en",
+  gb: "uk-en",
+  cn: "cn-zh",
+  tw: "tw-tzh",
+  hk: "hk-tzh",
+  jp: "jp-jp",
+  kr: "kr-kr",
+  de: "de-de",
+  fr: "fr-fr",
+  es: "es-es",
+  it: "it-it",
+  ru: "ru-ru",
+  br: "br-pt",
+  ca: "ca-en",
+  au: "au-en",
+  in: "in-en",
+  sg: "sg-en"
+};
+
+function resolveDdgRegion(region: string, language?: string): string {
+  const r = region.trim().toLowerCase();
+  if (REGION_KL[r]) return REGION_KL[r];
+  if (r.includes("-")) return r;
+  const lang = language?.trim().toLowerCase();
+  return `${r}-${lang || "en"}`;
+}
 
 export const duckduckgoMetadata: ProviderMetadata = {
   id: "duckduckgo",
@@ -79,7 +107,7 @@ export class DuckDuckGoAdapter implements ProviderAdapter {
 
     const url = new URL(resolveEndpoint(context.endpoint, this.metadata.defaultEndpoint));
     url.searchParams.set("q", query);
-    if (input.region) url.searchParams.set("kl", `${input.region.toLowerCase()}-${input.region.toLowerCase()}`);
+    if (input.region) url.searchParams.set("kl", resolveDdgRegion(input.region, input.language));
     if (input.freshness) url.searchParams.set("df", FRESHNESS[input.freshness]);
 
     let res: { status: number; text: string };

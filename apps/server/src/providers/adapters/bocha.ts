@@ -59,7 +59,7 @@ export class BochaAdapter implements ProviderAdapter {
         body: {
           query: input.query,
           count: Math.min(input.maxResults, this.metadata.maxResults),
-          summary: false,
+          summary: input.includeContent,
           ...(input.freshness ? { freshness: FRESHNESS[input.freshness] } : {})
         },
         timeoutMs: context.timeoutMs,
@@ -89,7 +89,7 @@ export class BochaAdapter implements ProviderAdapter {
         title: str(r.name) ?? itemUrl,
         url: itemUrl,
         snippet: str(r.snippet) ?? "",
-        ...(str(r.summary) ? { content: str(r.summary) } : {}),
+        ...(input.includeContent && str(r.summary) ? { content: str(r.summary) } : {}),
         ...(str(r.datePublished) ? { publishedAt: str(r.datePublished) } : {}),
         ...(num(r.score) !== undefined ? { score: num(r.score) } : {})
       });

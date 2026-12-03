@@ -1,6 +1,7 @@
 import type { ProviderResultItem, SearchResult } from "./types.js";
 
 export const DEFAULT_SNIPPET_MAX_CHARS = 1_200;
+export const DEFAULT_CONTENT_MAX_CHARS = 6_000;
 
 const TRACKING_PARAMS = new Set([
   "fbclid",
@@ -92,6 +93,36 @@ export function filterNegativeTerms(
   return results.filter((item) => {
     const haystack = `${item.title} ${item.url} ${item.snippet}`.toLowerCase();
     return !negativeTerms.some((term) => haystack.includes(term));
+  });
+}
+
+function hostMatchesDomain(hostname: string, domain: string): boolean {
+  const cleanDomain = domain.trim().toLowerCase().replace(/^www\./, "");
+  if (!cleanDomain) return false;
+  return hostname === cleanDomain || hostname.endsWith(`.${cleanDomain}`);
+}
+
+/** Enforce include/exclude domain filters at the normalized result layer. */
+export function filterByDomains(
+  results: readonly SearchResult[],
+  includeDomains: readonly string[],
+  excludeDomains: readonly string[]
+): SearchResult[] {
+  if (includeDomains.length === 0 && excludeDomains.length === 0) return [...results];
+  return results.filter((item) => {
+    let hostname: string;
+    try {
+      hostname = new URL(item.normalizedUrl).hostname.toLowerCase().replace(/^www\./, "");
+    } catch {
+      return false;
+    }
+    if (includeDomains.length > 0 && !includeDomains.some((d) => hostMatchesDomain(hostname, d))) {
+      return false;
+    }
+    if (excludeDomains.some((d) => hostMatchesDomain(hostname, d))) {
+      return false;
+    }
+    return true;
   });
 }
 
@@ -195,19 +226,23 @@ export function mergeSearchResult(existing: SearchResult, incoming: SearchResult
 export function normalizeProviderResults(
   providerId: string,
   items: readonly ProviderResultItem[],
-  options: { maxSnippetChars?: number } = {}
+  options: { maxSnippetChars?: number; maxContentChars?: number; includeContent?: boolean } = {}
 ): SearchResult[] {
   const maxSnippetChars = options.maxSnippetChars ?? DEFAULT_SNIPPET_MAX_CHARS;
+  const maxContentChars = options.maxContentChars ?? DEFAULT_CONTENT_MAX_CHARS;
+  const includeContent = options.includeContent ?? true;
   const seen = new Map<string, SearchResult>();
   for (const item of items) {
     const normalizedUrl = normalizeUrl(item.url);
     if (!normalizedUrl) continue;
+    const boundedContent =
+      includeContent && item.content ? truncateSnippet(item.content, maxContentChars) : undefined;
     const candidate: SearchResult = {
       title: item.title.trim() || normalizedUrl,
       url: item.url.trim(),
       normalizedUrl,
       snippet: truncateSnippet(item.snippet, maxSnippetChars),
-      ...(item.content ? { content: item.content.trim() } : {}),
+      ...(boundedContent ? { content: boundedContent } : {}),
       ...(item.publishedAt ? { publishedAt: item.publishedAt.trim() } : {}),
       ...(item.author ? { author: item.author.trim() } : {}),
       ...(item.score !== undefined ? { score: item.score } : {}),
