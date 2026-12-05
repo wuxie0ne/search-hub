@@ -29,7 +29,11 @@ export interface ProviderRoute {
   execute(
     input: SearchRequest,
     options: { requestId: string; signal: AbortSignal }
-  ): Promise<{ output: ProviderSearchOutput; credentialId?: string }>;
+  ): Promise<{
+    output: ProviderSearchOutput;
+    credentialId?: string;
+    ignoredFilters?: readonly string[];
+  }>;
 }
 
 export interface RouterOptions {
@@ -270,10 +274,13 @@ export class SearchRouter {
         const routeOps =
           overrideInput === input ? inlineOps : parseInlineQueryOperators(overrideInput.query);
         const routeInput = adaptInputForRoute(overrideInput, route.metadata, routeOps);
-        const { output, credentialId } = await route.execute(routeInput, {
-          requestId: options.requestId,
-          signal: execSignal
-        });
+        const { output, credentialId, ignoredFilters: routeIgnored } = await route.execute(
+          routeInput,
+          {
+            requestId: options.requestId,
+            signal: execSignal
+          }
+        );
         const normalized = filterByDomains(
           filterNegativeTerms(
             normalizeProviderResults(route.metadata.id, output.items, {
@@ -293,7 +300,14 @@ export class SearchRouter {
           latencyMs,
           resultCount: normalized.length
         });
-        if (normalized.length > 0) providersUsed.push(route.metadata.id);
+        if (normalized.length > 0) {
+          providersUsed.push(route.metadata.id);
+          if (routeIgnored) {
+            for (const f of routeIgnored) {
+              if (!relaxedFilters.includes(f)) relaxedFilters.push(f);
+            }
+          }
+        }
         return normalized;
       } catch (error) {
         if (options.signal?.aborted) {
@@ -361,10 +375,13 @@ export class SearchRouter {
             AbortSignal.timeout(route.timeoutMs)
           ]);
           const routeInput = adaptInputForRoute(input, route.metadata, inlineOps);
-          const { output, credentialId } = await route.execute(routeInput, {
-            requestId: options.requestId,
-            signal: execSignal
-          });
+          const { output, credentialId, ignoredFilters: routeIgnored } = await route.execute(
+            routeInput,
+            {
+              requestId: options.requestId,
+              signal: execSignal
+            }
+          );
           const normalized = filterByDomains(
             filterNegativeTerms(
               normalizeProviderResults(route.metadata.id, output.items, {
@@ -388,6 +405,11 @@ export class SearchRouter {
           if (normalized.length > 0) {
             providersUsed.push(route.metadata.id);
             weightedLists.push({ items: normalized, weight: route.weight });
+            if (routeIgnored) {
+              for (const f of routeIgnored) {
+                if (!relaxedFilters.includes(f)) relaxedFilters.push(f);
+              }
+            }
           }
           return normalized;
         } catch (error) {

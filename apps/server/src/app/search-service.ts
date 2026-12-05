@@ -6,6 +6,7 @@ import {
   type AttemptRecord,
   type FetchResponse,
   type ProviderCapability,
+  type ProviderMetadata,
   type SearchRequest,
   type SearchResponse,
   type SupportedFilters
@@ -240,17 +241,11 @@ export class SearchService {
         (c) => c.providerCode === meta.id && c.status === "active"
       ).length;
 
-      // Exa falls back to its keyless MCP endpoint when no active API key is present,
-      // which does not support freshness or domain filters.
       const supportedFilters: SupportedFilters =
-        meta.id === "exa" && activeCredentials === 0
-          ? {
-              language: false,
-              region: false,
-              freshness: false,
-              includeDomains: false,
-              excludeDomains: false
-            }
+        meta.credentialMode === "optional" &&
+        activeCredentials === 0 &&
+        meta.anonymousSupportedFilters
+          ? meta.anonymousSupportedFilters
           : meta.supportedFilters;
 
       enabledProviders.push({
@@ -322,6 +317,42 @@ export class SearchService {
   }
 }
 
+function prepareAnonymousInput(
+  input: SearchRequest,
+  meta: ProviderMetadata
+): { input: SearchRequest; ignoredFilters: string[] } {
+  const anonFilters = meta.anonymousSupportedFilters ?? meta.supportedFilters;
+  if (input.strictFilters) {
+    return { input, ignoredFilters: [] };
+  }
+  const ignoredFilters: string[] = [];
+  let next: SearchRequest = input;
+  if (next.language && !anonFilters.language) {
+    const { language: _lang, ...rest } = next;
+    next = rest;
+    ignoredFilters.push("language");
+  }
+  if (next.region && !anonFilters.region) {
+    const { region: _reg, ...rest } = next;
+    next = rest;
+    ignoredFilters.push("region");
+  }
+  if (next.freshness && !anonFilters.freshness) {
+    const { freshness: _fresh, ...rest } = next;
+    next = rest;
+    ignoredFilters.push("freshness");
+  }
+  if (next.includeDomains.length > 0 && !anonFilters.includeDomains) {
+    next = { ...next, includeDomains: [] };
+    ignoredFilters.push("includeDomains");
+  }
+  if (next.excludeDomains.length > 0 && !anonFilters.excludeDomains) {
+    next = { ...next, excludeDomains: [] };
+    ignoredFilters.push("excludeDomains");
+  }
+  return { input: next, ignoredFilters };
+}
+
 export async function buildRoutesFromDb(
   db: AppDatabase,
   registry: ProviderRegistry,
@@ -331,6 +362,22 @@ export async function buildRoutesFromDb(
   return rows.flatMap((row) => {
     const adapter = registry.get(row.code);
     if (!adapter) return [];
+    const runAnonymous = async (
+      input: SearchRequest,
+      options: { requestId: string; signal: AbortSignal }
+    ) => {
+      const prepared = prepareAnonymousInput(input, adapter.metadata);
+      const output = await adapter.search(prepared.input, {
+        ...(row.baseUrl ? { endpoint: row.baseUrl } : {}),
+        timeoutMs: row.timeoutMs,
+        signal: options.signal,
+        requestId: options.requestId
+      });
+      return {
+        output,
+        ...(prepared.ignoredFilters.length > 0 ? { ignoredFilters: prepared.ignoredFilters } : {})
+      };
+    };
     return [
       {
         metadata: adapter.metadata,
@@ -342,13 +389,7 @@ export async function buildRoutesFromDb(
           const acquired = await keyPool.acquire(row.code);
           if (!acquired) {
             if (adapter.metadata.credentialMode === "optional") {
-              const output = await adapter.search(input, {
-                ...(row.baseUrl ? { endpoint: row.baseUrl } : {}),
-                timeoutMs: row.timeoutMs,
-                signal: options.signal,
-                requestId: options.requestId
-              });
-              return { output };
+              return runAnonymous(input, options);
             }
             throw new ProviderError({
               code: "configuration",
@@ -371,15 +412,12 @@ export async function buildRoutesFromDb(
             const code = await keyPool.recordFailure(acquired.lease.credentialId, error);
             if (
               adapter.metadata.credentialMode === "optional" &&
-              (code === "quota_exhausted" || code === "rate_limited" || code === "invalid_credential")
+              (code === "quota_exhausted" ||
+                code === "rate_limited" ||
+                code === "invalid_credential" ||
+                code === "forbidden")
             ) {
-              const output = await adapter.search(input, {
-                ...(row.baseUrl ? { endpoint: row.baseUrl } : {}),
-                timeoutMs: row.timeoutMs,
-                signal: options.signal,
-                requestId: options.requestId
-              });
-              return { output };
+              return runAnonymous(input, options);
             }
             throw error;
           } finally {

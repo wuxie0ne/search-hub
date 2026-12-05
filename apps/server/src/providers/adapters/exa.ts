@@ -32,6 +32,13 @@ export const exaMetadata: ProviderMetadata = {
     includeDomains: true,
     excludeDomains: true
   },
+  anonymousSupportedFilters: {
+    language: false,
+    region: false,
+    freshness: false,
+    includeDomains: false,
+    excludeDomains: false
+  },
   maxResults: 25,
   website: "https://exa.ai",
   defaultEndpoint: "https://api.exa.ai/search"

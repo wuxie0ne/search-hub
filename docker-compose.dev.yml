@@ -1,0 +1,9 @@
+services:
+  searchhub:
+    environment:
+      APP_ENV: development
+      NODE_ENV: development
+    volumes:
+      - ./apps/server/src:/app/apps/server/src:ro
+      - ./apps/web/dist:/app/apps/web/dist:ro
+    command: ["./node_modules/.bin/tsx", "watch", "apps/server/src/index.ts"]

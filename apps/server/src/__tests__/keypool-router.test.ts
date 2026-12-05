@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { SearchService } from "../app/search-service.js";
+import { buildRoutesFromDb, SearchService } from "../app/search-service.js";
 import type { AppConfig } from "../config.js";
 import { DEFAULT_CONTENT_MAX_CHARS } from "../core/normalizer.js";
 import { ProviderError, SearchRequestSchema } from "../core/types.js";
-import { openDatabase } from "../db/index.js";
+import { credentials, openDatabase, providers } from "../db/index.js";
 import { KeyPoolCoordinator, type CredentialCandidate } from "../keypool/coordinator.js";
+import { credentialAad, KeyPoolService } from "../keypool/service.js";
 import { anysearchMetadata } from "../providers/adapters/anysearch.js";
 import { exaMetadata } from "../providers/adapters/exa.js";
 import { keenableMetadata } from "../providers/adapters/keenable.js";
@@ -16,6 +17,7 @@ import { ProviderRegistry } from "../providers/registry.js";
 import { TtlCache } from "../router/cache.js";
 import { CircuitBreaker } from "../router/circuit.js";
 import { RouterError, SearchRouter, type ProviderRoute } from "../router/router.js";
+import { SecretBox } from "../security/crypto.js";
 
 describe("KeyPoolCoordinator", () => {
   it("enforces weighted round-robin, concurrency, and RPM limits", () => {
@@ -854,6 +856,91 @@ describe("SearchRouter & CircuitBreaker", () => {
         truncated: false,
         nextOffset: null
       });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("falls back from exhausted keys to anonymous mode and strips unsupported anonymous filters generically", async () => {
+    const { sqlite, db } = openDatabase(":memory:");
+    try {
+      const box = new SecretBox(Buffer.alloc(32, 9).toString("base64"));
+      const keyPool = new KeyPoolService(db, box);
+
+      await db.insert(providers).values({
+        code: "exa",
+        enabled: true,
+        priority: 100,
+        weight: 2,
+        timeoutMs: 5_000
+      });
+      await db.insert(credentials).values({
+        id: "cred-1",
+        providerCode: "exa",
+        alias: "free-1",
+        encryptedSecret: box.encrypt("exa-key-1", credentialAad("exa", "cred-1")),
+        status: "active"
+      });
+
+      const seenCalls: Array<{ hasCredential: boolean; freshness?: string | undefined }> = [];
+      const registry = new ProviderRegistry([
+        {
+          metadata: exaMetadata,
+          async search(input, context) {
+            seenCalls.push({
+              hasCredential: Boolean(context.credential),
+              freshness: input.freshness
+            });
+            if (context.credential) {
+              throw new ProviderError({
+                code: "quota_exhausted",
+                message: "402 quota exceeded",
+                retryable: false,
+                affectsCredential: true
+              });
+            }
+            if (input.freshness) {
+              throw new ProviderError({
+                code: "unsupported_filters",
+                message: "anonymous mode does not support freshness",
+                retryable: false,
+                affectsCredential: false
+              });
+            }
+            return {
+              items: [{ title: "Exa Anon", url: "https://exa.ai/res", snippet: "ok" }],
+              rawCount: 1
+            };
+          }
+        }
+      ]);
+
+      const routes = await buildRoutesFromDb(db, registry, keyPool);
+      const router = new SearchRouter(routes, { circuit: new CircuitBreaker() });
+
+      // 1st search: tries key -> 402 exhausted -> marks credential exhausted -> falls back to anonymous without freshness
+      const res1 = await router.search(
+        SearchRequestSchema.parse({ query: "llm news", freshness: "month" }),
+        { requestId: "anon-fb-1" }
+      );
+      expect(res1.providersUsed).toEqual(["exa"]);
+      expect(res1.ignoredFilters).toEqual(["freshness"]);
+      expect(seenCalls).toEqual([
+        { hasCredential: true, freshness: "month" },
+        { hasCredential: false, freshness: undefined }
+      ]);
+
+      const credRows = await db.select().from(credentials);
+      expect(credRows[0]?.status).toBe("exhausted");
+
+      // 2nd search: no active key remains -> enters anonymous mode directly
+      const res2 = await router.search(
+        SearchRequestSchema.parse({ query: "llm news 2", freshness: "week" }),
+        { requestId: "anon-fb-2" }
+      );
+      expect(res2.providersUsed).toEqual(["exa"]);
+      expect(res2.ignoredFilters).toEqual(["freshness"]);
+      expect(seenCalls[2]).toEqual({ hasCredential: false, freshness: undefined });
     } finally {
       sqlite.close();
     }

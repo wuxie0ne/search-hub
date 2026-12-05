@@ -33,6 +33,7 @@ export interface ProviderMetadata {
   readonly credentialMode: "required" | "optional";
   readonly capabilities: readonly ProviderCapability[];
   readonly supportedFilters: SupportedFilters;
+  readonly anonymousSupportedFilters?: SupportedFilters;
   readonly maxResults: number;
   readonly website: string;
   readonly defaultEndpoint: string;

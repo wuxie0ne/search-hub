@@ -6,4 +6,8 @@ coverage
 data
 logs
 backups
+docs
+*.md
+apps/server/src/__tests__
+.DS_Store
 .env
