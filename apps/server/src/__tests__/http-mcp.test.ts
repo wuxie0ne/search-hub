@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { serve, type ServerType } from "@hono/node-server";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -9,7 +10,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createContainer, type AppContainer } from "../app/container.js";
 import type { AppConfig } from "../config.js";
-import { openDatabase } from "../db/index.js";
+import { openDatabase, providers } from "../db/index.js";
 import { createApp } from "../http/app.js";
 import { createLogger } from "../logger.js";
 import { createMcpServer } from "../mcp/server.js";
@@ -456,11 +457,18 @@ describe("HTTP API integration", () => {
       };
       expect(statusData.summary).toBeDefined();
       expect(Array.isArray(statusData.summary.usable)).toBe(true);
+      expect(statusData.summary.usable).toEqual(["duckduckgo"]);
+      expect(statusData.summary.unusable).toEqual({});
+      expect(statusData.providers).toHaveLength(1);
       expect(statusData.providers[0]).not.toHaveProperty("metadata");
       expect(statusData.providers[0]).not.toHaveProperty("capabilities");
       expect(statusData.providers[0]).not.toHaveProperty("supportedFilters");
-      expect(statusData.providers[0]).toHaveProperty("usable");
-      expect(statusData.providers[0]).toHaveProperty("reason");
+      expect(statusData.providers[0]).not.toHaveProperty("enabled");
+      expect(statusData.providers[0]).not.toHaveProperty("activeCredentials");
+      expect(statusData.providers[0]).not.toHaveProperty("priority");
+      expect(statusData.providers[0]).not.toHaveProperty("weight");
+      expect(statusData.providers[0]).toHaveProperty("usable", true);
+      expect(statusData.providers[0]).toHaveProperty("reason", null);
 
       container.router.updateRoutes([
         {
@@ -535,6 +543,128 @@ describe("HTTP API integration", () => {
     } finally {
       await mcpClient.close();
       await mcpServer.close();
+    }
+  });
+
+  it("enforces public API boundary on capabilities/status, strips credentialId, downgrades keyless Exa, and forwards REST search/many filters", async () => {
+    const loginRes = await app.request("/api/admin/v1/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "StrongPassword123!" })
+    });
+    expect(loginRes.status).toBe(200);
+    const cookie = loginRes.headers.get("set-cookie")?.split(";")[0]!;
+
+    // Enable Exa with 0 credentials in DB to verify keyless capability downgrade, then restore after test
+    await container.db.update(providers).set({ enabled: true }).where(eq(providers.code, "exa"));
+    try {
+      const restrictedTokRes = await app.request("/api/admin/v1/tokens", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({
+          name: "scoped-token",
+          scopes: ["providers:read", "search:read"],
+          allowedProviders: ["exa", "tavily"]
+        })
+      });
+      expect(restrictedTokRes.status).toBe(201);
+      const restrictedToken = (
+        (await restrictedTokRes.json()) as { token: { plaintextToken: string } }
+      ).token.plaintextToken;
+
+      // Capabilities: disabled tavily is hidden; enabled exa is visible without internal metadata; keyless exa has freshness=false
+      const capRes = await app.request("/api/v1/capabilities", {
+        headers: { Authorization: `Bearer ${restrictedToken}` }
+      });
+      expect(capRes.status).toBe(200);
+      const capJson = (await capRes.json()) as {
+        providers: Array<Record<string, unknown> & { id: string; supportedFilters: Record<string, boolean> }>;
+        supportedFilters: Record<string, boolean>;
+        languages: string[];
+        regions: string[];
+      };
+      expect(capJson.providers.map((p) => p.id)).toEqual(["exa"]);
+      expect(capJson.providers[0]).not.toHaveProperty("defaultEndpoint");
+      expect(capJson.providers[0]).not.toHaveProperty("website");
+      expect(capJson.providers[0]).not.toHaveProperty("credentialMode");
+      expect(capJson.providers[0]?.supportedFilters.freshness).toBe(false);
+      expect(capJson.supportedFilters.freshness).toBe(false);
+      expect(capJson.languages).toEqual([]);
+      expect(capJson.regions).toEqual([]);
+
+      // Status: only enabled & allowed provider (exa) appears
+      const statusRes = await app.request("/api/v1/status", {
+        headers: { Authorization: `Bearer ${restrictedToken}` }
+      });
+      expect(statusRes.status).toBe(200);
+      const statusJson = (await statusRes.json()) as {
+        summary: { usable: string[]; unusable: Record<string, string> };
+        providers: Array<Record<string, unknown>>;
+      };
+      expect(statusJson.summary.usable).toEqual(["exa"]);
+      expect(statusJson.providers).toHaveLength(1);
+      expect(statusJson.providers[0]).not.toHaveProperty("activeCredentials");
+
+      // Route returning credentialId + capturing REST /search/many filters
+      const seenMany: Array<{ intent: string; freshness?: string; includeDomains: string[] }> = [];
+      container.router.updateRoutes([
+        {
+          metadata: tavilyMetadata,
+          enabled: true,
+          priority: 100,
+          weight: 1,
+          timeoutMs: 5_000,
+          async execute(input) {
+            seenMany.push({
+              intent: input.intent,
+              ...(input.freshness ? { freshness: input.freshness } : {}),
+              includeDomains: [...input.includeDomains]
+            });
+            return {
+              credentialId: "secret-cred-uuid-123",
+              output: {
+                items: [{ title: "Hit", url: "https://github.com/org/repo", snippet: "ok" }],
+                rawCount: 1
+              }
+            };
+          }
+        }
+      ]);
+
+      const restSearchRes = await app.request("/api/v1/search", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${restrictedToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ query: "strip cred id" })
+      });
+      expect(restSearchRes.status).toBe(200);
+      const restSearchJson = (await restSearchRes.json()) as {
+        attempts: Array<Record<string, unknown>>;
+      };
+      expect(restSearchJson.attempts[0]).not.toHaveProperty("credentialId");
+
+      const restManyRes = await app.request("/api/v1/search/many", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${restrictedToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          queries: ["q1"],
+          intent: "news",
+          freshness: "week",
+          includeDomains: ["github.com"],
+          strictFilters: true
+        })
+      });
+      expect(restManyRes.status).toBe(200);
+      const restManyJson = (await restManyRes.json()) as {
+        searches: Array<{ attempts: Array<Record<string, unknown>> }>;
+      };
+      expect(restManyJson.searches[0]?.attempts[0]).not.toHaveProperty("credentialId");
+      expect(seenMany.at(-1)).toEqual({
+        intent: "news",
+        freshness: "week",
+        includeDomains: ["github.com"]
+      });
+    } finally {
+      await container.db.update(providers).set({ enabled: false }).where(eq(providers.code, "exa"));
     }
   });
 });

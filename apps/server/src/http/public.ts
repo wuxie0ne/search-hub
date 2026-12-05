@@ -1,8 +1,18 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppContainer } from "../app/container.js";
-import { summarizeProviderStatus } from "../app/search-service.js";
-import { FetchRequestSchema, SearchRequestSchema } from "../core/types.js";
+import {
+  sanitizePublicSearchResponse,
+  sanitizeRouterErrorDetails,
+  summarizeProviderStatus
+} from "../app/search-service.js";
+import {
+  FetchRequestSchema,
+  FreshnessSchema,
+  SearchIntentSchema,
+  SearchRequestSchema,
+  SearchStrategySchema
+} from "../core/types.js";
 import { RouterError } from "../router/router.js";
 import { FetchError } from "../security/ssrf.js";
 import { jsonError, requireTokenScope, type AppEnv } from "./middleware.js";
@@ -27,10 +37,16 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
           ...(token.allowedProviders.length > 0 ? { allowedProviders: token.allowedProviders } : {})
         }
       );
-      return c.json(output);
+      return c.json(sanitizePublicSearchResponse(output));
     } catch (error) {
       if (error instanceof RouterError) {
-        return jsonError(c, error.status, error.code, error.message, error.details);
+        return jsonError(
+          c,
+          error.status,
+          error.code,
+          error.message,
+          sanitizeRouterErrorDetails(error.details)
+        );
       }
       return jsonError(
         c,
@@ -46,9 +62,17 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
     const parsed = z
       .object({
         queries: z.array(z.string().trim().min(1).max(2_000)).min(1).max(5),
-        strategy: z.enum(["auto", "fallback", "parallel", "single"]).default("auto"),
+        strategy: SearchStrategySchema.default("auto"),
         maxResultsPerQuery: z.number().int().min(1).max(20).default(10),
-        providers: z.array(z.string().trim().min(1)).max(10).default([])
+        providers: z.array(z.string().trim().min(1)).max(10).default([]),
+        intent: SearchIntentSchema.default("general"),
+        language: z.string().trim().min(2).max(16).optional(),
+        region: z.string().trim().min(2).max(16).optional(),
+        freshness: FreshnessSchema.optional(),
+        includeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
+        excludeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
+        includeContent: z.boolean().default(false),
+        strictFilters: z.boolean().default(false)
       })
       .safeParse(body);
     if (!parsed.success) {
@@ -66,21 +90,32 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
             query,
             strategy: parsed.data.strategy,
             providers: parsed.data.providers,
-            maxResults: parsed.data.maxResultsPerQuery
+            maxResults: parsed.data.maxResultsPerQuery,
+            intent: parsed.data.intent,
+            ...(parsed.data.language ? { language: parsed.data.language } : {}),
+            ...(parsed.data.region ? { region: parsed.data.region } : {}),
+            ...(parsed.data.freshness ? { freshness: parsed.data.freshness } : {}),
+            includeDomains: parsed.data.includeDomains,
+            excludeDomains: parsed.data.excludeDomains,
+            includeContent: parsed.data.includeContent,
+            strictFilters: parsed.data.strictFilters
           });
-          return await container.searchService.search(
+          const out = await container.searchService.search(
             req,
             `${c.get("requestId")}-${i + 1}`,
             c.req.raw.signal,
             access
           );
+          return sanitizePublicSearchResponse(out);
         } catch (error) {
           return {
             query,
             error: {
               code: error instanceof RouterError ? error.code : "search_failed",
               message: error instanceof Error ? error.message : "Search failed",
-              ...(error instanceof RouterError && error.details ? { details: error.details } : {})
+              ...(error instanceof RouterError && error.details
+                ? { details: sanitizeRouterErrorDetails(error.details) }
+                : {})
             }
           };
         }
@@ -122,8 +157,9 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
     }
   });
 
-  app.get("/capabilities", requireTokenScope(container, "providers:read"), (c) => {
-    return c.json(container.searchService.capabilities());
+  app.get("/capabilities", requireTokenScope(container, "providers:read"), async (c) => {
+    const token = c.get("apiToken")!;
+    return c.json(await container.searchService.capabilities(token.allowedProviders));
   });
 
   app.get("/status", requireTokenScope(container, "providers:read"), async (c) => {

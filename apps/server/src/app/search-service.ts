@@ -3,16 +3,24 @@ import { eq } from "drizzle-orm";
 import type { AppConfig } from "../config.js";
 import {
   ProviderError,
+  type AttemptRecord,
   type FetchResponse,
+  type ProviderCapability,
   type SearchRequest,
-  type SearchResponse
+  type SearchResponse,
+  type SupportedFilters
 } from "../core/types.js";
 import { credentials, providers, searchLogs, type AppDatabase } from "../db/index.js";
 import type { KeyPoolService } from "../keypool/service.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { TtlCache } from "../router/cache.js";
 import type { CircuitBreaker } from "../router/circuit.js";
-import { RouterError, type ProviderRoute, type SearchRouter } from "../router/router.js";
+import {
+  RouterError,
+  type ProviderRoute,
+  type RouterErrorDetails,
+  type SearchRouter
+} from "../router/router.js";
 import { fetchPublicText } from "../security/ssrf.js";
 
 export interface SearchAccess {
@@ -20,22 +28,44 @@ export interface SearchAccess {
   readonly allowedProviders?: readonly string[];
 }
 
-export type ProviderUnusableReason =
-  | "disabled_by_config"
-  | "circuit_open"
-  | "no_active_credentials";
+export type ProviderUnusableReason = "circuit_open" | "no_active_credentials";
 
 export interface ProviderStatusItem {
   readonly id: string;
   readonly name: string;
-  readonly credentialMode: "required" | "optional";
-  readonly enabled: boolean;
   readonly usable: boolean;
   readonly reason: ProviderUnusableReason | null;
-  readonly priority: number;
-  readonly weight: number;
   readonly circuitState: "closed" | "open" | "half_open";
-  readonly activeCredentials: number;
+}
+
+export interface PublicProviderCapabilityItem {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly capabilities: readonly ProviderCapability[];
+  readonly supportedFilters: SupportedFilters;
+  readonly maxResults: number;
+}
+
+export function sanitizePublicAttempts(attempts: readonly AttemptRecord[]): AttemptRecord[] {
+  return attempts.map(({ credentialId: _ignored, ...rest }) => rest);
+}
+
+export function sanitizePublicSearchResponse(res: SearchResponse): SearchResponse {
+  return {
+    ...res,
+    attempts: sanitizePublicAttempts(res.attempts)
+  };
+}
+
+export function sanitizeRouterErrorDetails(
+  details?: RouterErrorDetails
+): RouterErrorDetails | undefined {
+  if (!details) return undefined;
+  return {
+    ...details,
+    ...(details.attempts ? { attempts: sanitizePublicAttempts(details.attempts) } : {})
+  };
 }
 
 export function summarizeProviderStatus(items: readonly ProviderStatusItem[]): {
@@ -194,14 +224,60 @@ export class SearchService {
     };
   }
 
-  capabilities() {
-    const providersList = this.#registry.catalog();
-    const capabilities = [...new Set(providersList.flatMap((p) => p.capabilities))].sort();
+  async capabilities(allowedProviders?: readonly string[]) {
+    const rows = await this.#db.select().from(providers);
+    const credRows = await this.#db.select().from(credentials);
+    const allowedSet = allowedProviders?.length ? new Set(allowedProviders) : null;
+
+    const enabledProviders: PublicProviderCapabilityItem[] = [];
+    for (const adapter of this.#registry.list()) {
+      const meta = adapter.metadata;
+      if (allowedSet && !allowedSet.has(meta.id)) continue;
+      const row = rows.find((r) => r.code === meta.id);
+      if (!row?.enabled) continue;
+
+      const activeCredentials = credRows.filter(
+        (c) => c.providerCode === meta.id && c.status === "active"
+      ).length;
+
+      // Exa falls back to its keyless MCP endpoint when no active API key is present,
+      // which does not support freshness or domain filters.
+      const supportedFilters: SupportedFilters =
+        meta.id === "exa" && activeCredentials === 0
+          ? {
+              language: false,
+              region: false,
+              freshness: false,
+              includeDomains: false,
+              excludeDomains: false
+            }
+          : meta.supportedFilters;
+
+      enabledProviders.push({
+        id: meta.id,
+        name: meta.name,
+        description: meta.description,
+        capabilities: meta.capabilities,
+        supportedFilters,
+        maxResults: meta.maxResults
+      });
+    }
+
+    const capabilities = [...new Set(enabledProviders.flatMap((p) => p.capabilities))].sort();
+    const supportedFilters: SupportedFilters = {
+      language: enabledProviders.some((p) => p.supportedFilters.language),
+      region: enabledProviders.some((p) => p.supportedFilters.region),
+      freshness: enabledProviders.some((p) => p.supportedFilters.freshness),
+      includeDomains: enabledProviders.some((p) => p.supportedFilters.includeDomains),
+      excludeDomains: enabledProviders.some((p) => p.supportedFilters.excludeDomains)
+    };
+
     return {
-      providers: providersList,
+      providers: enabledProviders,
       capabilities,
-      languages: ["en", "zh", "ja", "ko", "de", "fr", "es"],
-      regions: ["us", "cn", "gb", "jp", "de", "fr"]
+      supportedFilters,
+      languages: supportedFilters.language ? ["en", "zh", "ja", "ko", "de", "fr", "es"] : [],
+      regions: supportedFilters.region ? ["us", "cn", "gb", "jp", "de", "fr"] : []
     };
   }
 
@@ -216,14 +292,13 @@ export class SearchService {
       const id = meta.id;
       if (allowedSet && !allowedSet.has(id)) continue;
       const row = rows.find((r) => r.code === id);
-      const enabled = row?.enabled ?? false;
+      if (!row?.enabled) continue;
       const circuitState = this.#circuit.snapshot(id).state;
       const activeCredentials = credRows.filter(
         (c) => c.providerCode === id && c.status === "active"
       ).length;
-      const reason: ProviderUnusableReason | null = !enabled
-        ? "disabled_by_config"
-        : circuitState === "open"
+      const reason: ProviderUnusableReason | null =
+        circuitState === "open"
           ? "circuit_open"
           : meta.credentialMode === "required" && activeCredentials === 0
             ? "no_active_credentials"
@@ -231,14 +306,9 @@ export class SearchService {
       result.push({
         id,
         name: meta.name,
-        credentialMode: meta.credentialMode,
-        enabled,
         usable: reason === null,
         reason,
-        priority: row?.priority ?? 100,
-        weight: row?.weight ?? 1,
-        circuitState,
-        activeCredentials
+        circuitState
       });
     }
     return result;

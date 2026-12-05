@@ -1,7 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { summarizeProviderStatus, type SearchService } from "../app/search-service.js";
+import {
+  sanitizePublicAttempts,
+  sanitizeRouterErrorDetails,
+  summarizeProviderStatus,
+  type SearchService
+} from "../app/search-service.js";
 import { truncateSnippet } from "../core/normalizer.js";
 import {
   FreshnessSchema,
@@ -14,11 +19,11 @@ import { RouterError } from "../router/router.js";
 import { FetchError } from "../security/ssrf.js";
 
 const SERVER_INSTRUCTIONS = `SearchHub is your unified web search and page fetch gateway.
-- Use search_web for a single query (default strategy: auto) or search_many for 2-5 distinct sub-queries in parallel.
+- Start directly with search_web (single query) or search_many (2-5 sub-queries in parallel) — you do NOT need to call get_capabilities or get_provider_status before searching unless troubleshooting or verifying filter support.
 - Filters like language, region, and freshness are best-effort unless strictFilters=true; check ignoredFilters in the response to see if any requested filter was relaxed or unsupported.
 - If search fails across all providers, inspect the structured attempts and skippedByFilters diagnostics, relax filters, or fall back to fetch_url / fetch_many on known authoritative pages.
 - Use fetch_url or fetch_many (with offset/maxCharacters pagination) to read full text of specific URLs.
-- Use get_capabilities and get_provider_status to inspect provider capabilities, filters, and live usability.`;
+- Only call get_capabilities / get_provider_status when you need to inspect enabled providers, aggregated filter support, or circuit health.`;
 
 interface AuthExtra {
   requestId: string | number;
@@ -65,13 +70,14 @@ function errorResult(payload: Record<string, unknown>): CallToolResult {
 
 function formatRouterError(error: unknown, query?: string): Record<string, unknown> {
   if (error instanceof RouterError) {
+    const details = sanitizeRouterErrorDetails(error.details);
     return {
       ...(query !== undefined ? { query } : {}),
       error: error.message,
       errorCode: error.code,
-      ...(error.details?.attempts ? { attempts: error.details.attempts } : {}),
-      ...(error.details?.skippedByFilters ? { skippedByFilters: error.details.skippedByFilters } : {}),
-      ...(error.details?.hint ? { hint: error.details.hint } : {})
+      ...(details?.attempts ? { attempts: details.attempts } : {}),
+      ...(details?.skippedByFilters ? { skippedByFilters: details.skippedByFilters } : {}),
+      ...(details?.hint ? { hint: details.hint } : {})
     };
   }
   return {
@@ -125,7 +131,10 @@ export function formatMcpSearchResponse(
       : [...items];
 
   if (verbose) {
-    return maxSnippetChars !== undefined ? { ...res, results: applySnippetCap(res.results) } : res;
+    const sanitized = { ...res, attempts: sanitizePublicAttempts(res.attempts) };
+    return maxSnippetChars !== undefined
+      ? { ...sanitized, results: applySnippetCap(sanitized.results) }
+      : sanitized;
   }
   return {
     requestId: res.requestId,
@@ -309,14 +318,16 @@ export function createMcpServer(searchService: SearchService): McpServer {
     "get_capabilities",
     {
       title: "Get search capabilities",
-      description: "List supported providers, capabilities, filters, languages, and regions.",
+      description:
+        "List currently enabled providers, aggregated capabilities, aggregated supportedFilters, languages, and regions.",
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true }
     },
     async (_params, extra) => {
       const authExtra = extra as unknown as AuthExtra;
       requireScope(authExtra, "providers:read");
-      return jsonResult(searchService.capabilities());
+      const access = accessFromExtra(authExtra);
+      return jsonResult(await searchService.capabilities(access.allowedProviders));
     }
   );
 
@@ -325,7 +336,7 @@ export function createMcpServer(searchService: SearchService): McpServer {
     {
       title: "Get provider status",
       description:
-        "Inspect live usability summary (usable vs unusable reasons), enablement, circuit state, and active credential counts.",
+        "Inspect live usability summary (usable vs unusable reasons) and circuit state for enabled providers.",
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true }
     },
