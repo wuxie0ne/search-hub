@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { ElMessage } from "element-plus";
 import { request } from "@/api";
 import AppIcon from "@/components/AppIcon.vue";
 import StatusBadge from "@/components/StatusBadge.vue";
+import UiDrawer from "@/components/ui/UiDrawer.vue";
+import { toast } from "@/composables/useFeedback";
 
 interface AttemptRecord {
   provider: string;
@@ -58,7 +59,7 @@ async function load() {
     const res = await request<{ logs: LogItem[] }>("/api/admin/v1/logs?limit=150");
     logs.value = res.logs;
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : "Failed to load logs");
+    toast.error(err instanceof Error ? err.message : "Failed to load logs");
   } finally {
     loading.value = false;
   }
@@ -68,86 +69,129 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="card stack-md">
-    <div class="card-header" style="margin-bottom: 0">
-      <div class="row-inline">
-        <el-input
+  <div class="panel flex flex-col gap-4 p-5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <input
           v-model="keyword"
+          class="field field-sm w-[240px]"
           placeholder="搜索关键词或 Request ID..."
-          clearable
-          style="width: 240px"
         />
-        <el-select v-model="statusFilter" style="width: 130px">
-          <el-option label="全部状态" value="all" />
-          <el-option label="成功 (success)" value="success" />
-          <el-option label="部分 (partial)" value="partial" />
-          <el-option label="空结果 (empty)" value="empty" />
-          <el-option label="失败 (error)" value="error" />
-        </el-select>
+        <select v-model="statusFilter" class="field field-sm w-[150px]">
+          <option value="all">全部状态</option>
+          <option value="success">成功 (success)</option>
+          <option value="partial">部分 (partial)</option>
+          <option value="empty">空结果 (empty)</option>
+          <option value="error">失败 (error)</option>
+        </select>
       </div>
-      <el-button size="small" @click="load">
-        <AppIcon name="refresh" :size="14" style="margin-right: 5px" />
-        刷新
-      </el-button>
+      <button type="button" class="btn btn-sm" :disabled="loading" @click="load">
+        <AppIcon name="refresh" :size="14" />
+        {{ loading ? "刷新中..." : "刷新" }}
+      </button>
     </div>
 
-    <el-table v-loading="loading" :data="filtered" @row-click="(row: LogItem) => (selected = row)" style="cursor: pointer">
-      <el-table-column label="时间" width="170" class-name="num">
-        <template #default="{ row }">{{ new Date(row.createdAt).toLocaleString() }}</template>
-      </el-table-column>
-      <el-table-column prop="query" label="查询" min-width="200" show-overflow-tooltip />
-      <el-table-column label="状态" width="100">
-        <template #default="{ row }">
-          <StatusBadge :tone="statusTone(row.status)" :label="row.status" />
-        </template>
-      </el-table-column>
-      <el-table-column prop="strategy" label="策略" width="90" />
-      <el-table-column label="渠道" min-width="130">
-        <template #default="{ row }">{{ row.providersUsed.join(", ") || "-" }}</template>
-      </el-table-column>
-      <el-table-column prop="resultCount" label="结果" width="75" class-name="num" />
-      <el-table-column label="上游尝试" width="85" class-name="num">
-        <template #default="{ row }">{{ row.attempts.length }}</template>
-      </el-table-column>
-      <el-table-column label="来源" width="85">
-        <template #default="{ row }">{{ row.cacheHit ? "缓存" : "实时" }}</template>
-      </el-table-column>
-      <el-table-column label="耗时" width="90" class-name="num">
-        <template #default="{ row }">{{ row.latencyMs }}ms</template>
-      </el-table-column>
-    </el-table>
+    <div class="overflow-x-auto rounded-xl border">
+      <div v-if="loading && logs.length === 0" class="p-8 text-center text-[13px]" style="color: var(--muted)">
+        正在加载日志...
+      </div>
+      <div v-else-if="filtered.length === 0" class="p-8 text-center text-[13px]" style="color: var(--muted)">
+        暂无匹配的请求记录
+      </div>
+      <table v-else class="data-table">
+        <thead>
+          <tr>
+            <th>时间</th>
+            <th>查询</th>
+            <th>状态</th>
+            <th>策略</th>
+            <th>渠道</th>
+            <th>结果</th>
+            <th>上游尝试</th>
+            <th>来源</th>
+            <th>耗时</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="row in filtered"
+            :key="row.id"
+            class="cursor-pointer"
+            @click="selected = row"
+          >
+            <td class="num whitespace-nowrap text-[12.5px]" style="color: var(--muted)">
+              {{ new Date(row.createdAt).toLocaleString() }}
+            </td>
+            <td class="max-w-[260px] truncate font-medium" :title="row.query ?? ''">
+              {{ row.query ?? "(未记录)" }}
+            </td>
+            <td>
+              <StatusBadge :tone="statusTone(row.status)" :label="row.status" />
+            </td>
+            <td>
+              <span class="cap-chip">{{ row.strategy }}</span>
+            </td>
+            <td class="text-[12.5px]">{{ row.providersUsed.join(", ") || "-" }}</td>
+            <td class="num">{{ row.resultCount }}</td>
+            <td class="num">{{ row.attempts.length }}</td>
+            <td class="text-[12.5px]" style="color: var(--muted)">
+              {{ row.cacheHit ? "缓存" : "实时" }}
+            </td>
+            <td class="num">{{ row.latencyMs }}ms</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 
-  <el-drawer :model-value="Boolean(selected)" title="请求执行详情" size="520px" @close="selected = null">
-    <div v-if="selected" class="stack-md">
-      <div class="card stack-sm">
-        <div class="muted mono" style="font-size: 12px">{{ selected.requestId }}</div>
-        <div style="font-weight: 600; font-size: 15px">{{ selected.query ?? "(未记录查询文本)" }}</div>
-        <div class="row-inline">
+  <UiDrawer :open="Boolean(selected)" title="请求执行详情" width="540px" @close="selected = null">
+    <div v-if="selected" class="flex flex-col gap-4">
+      <div class="panel flex flex-col gap-2 p-4">
+        <div class="mono text-[12px]" style="color: var(--muted)">{{ selected.requestId }}</div>
+        <div class="text-[15px] font-semibold">{{ selected.query ?? "(未记录查询文本)" }}</div>
+        <div class="flex flex-wrap items-center gap-2">
           <StatusBadge :tone="statusTone(selected.status)" :label="selected.status" />
           <span class="cap-chip">{{ selected.strategy }}</span>
           <span class="cap-chip">{{ selected.intent }}</span>
-          <span class="muted num" style="font-size: 12.5px">{{ selected.latencyMs }}ms</span>
+          <span class="num text-[12.5px]" style="color: var(--muted)">{{ selected.latencyMs }}ms</span>
         </div>
-        <div v-if="selected.errorCode" style="color: var(--danger); font-size: 12.5px">
+        <div v-if="selected.errorCode" class="text-[12.5px]" style="color: var(--danger)">
           错误码：{{ selected.errorCode }}
         </div>
       </div>
 
-      <div class="stack-sm">
-        <strong style="font-size: 13.5px">渠道尝试链路 (Attempts)</strong>
-        <el-table :data="selected.attempts" size="small" border>
-          <el-table-column prop="provider" label="渠道" width="100" />
-          <el-table-column prop="status" label="状态" width="90" />
-          <el-table-column prop="latencyMs" label="耗时(ms)" width="85" class-name="num" />
-          <el-table-column prop="resultCount" label="结果" width="65" class-name="num" />
-          <el-table-column label="报错">
-            <template #default="{ row }">
-              {{ row.errorCode ? `${row.errorCode}: ${row.errorMessage ?? ""}` : "-" }}
-            </template>
-          </el-table-column>
-        </el-table>
+      <div class="flex flex-col gap-2">
+        <strong class="text-[13.5px]">渠道尝试链路 (Attempts)</strong>
+        <div class="overflow-x-auto rounded-xl border">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>渠道</th>
+                <th>状态</th>
+                <th>耗时</th>
+                <th>结果</th>
+                <th>报错</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(att, idx) in selected.attempts" :key="att.provider + idx">
+                <td class="font-medium">{{ att.provider }}</td>
+                <td>{{ att.status }}</td>
+                <td class="num">{{ att.latencyMs }}ms</td>
+                <td class="num">{{ att.resultCount }}</td>
+                <td class="text-[12px]" style="color: var(--danger)">
+                  {{ att.errorCode ? `${att.errorCode}: ${att.errorMessage ?? ""}` : "-" }}
+                </td>
+              </tr>
+              <tr v-if="selected.attempts.length === 0">
+                <td colspan="5" class="text-center text-[12.5px]" style="color: var(--muted)">
+                  无上游尝试记录（命中缓存或参数拦截）
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
-  </el-drawer>
+  </UiDrawer>
 </template>

@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
-import { ElMessage } from "element-plus";
+import { computed, ref } from "vue";
 import { request } from "@/api";
 import AppIcon from "@/components/AppIcon.vue";
 import StatusBadge from "@/components/StatusBadge.vue";
+import { toast } from "@/composables/useFeedback";
 
 interface SearchResultItem {
   title: string;
   url: string;
   snippet: string;
+  publishedAt?: string;
   providers: string[];
   rrfScore?: number;
 }
@@ -30,19 +31,36 @@ interface SearchOutput {
   deduplicatedCount: number;
   cacheHit: boolean;
   latencyMs: number;
+  ignoredFilters?: string[];
+  unverifiedFreshnessCount?: number;
   attempts: AttemptItem[];
 }
 
-const form = reactive({
-  query: "",
-  strategy: "auto",
-  intent: "general",
-  maxResults: 10,
-  freshness: "",
-  providers: [] as string[],
-  includeDomainsText: "",
-  excludeDomainsText: ""
-});
+const PROVIDER_OPTIONS = [
+  "keenable",
+  "parallel",
+  "exa",
+  "tavily",
+  "linkup",
+  "serper",
+  "brave",
+  "bocha",
+  "zhipu",
+  "metaso",
+  "searxng",
+  "anysearch",
+  "duckduckgo"
+] as const;
+
+const query = ref("");
+const strategy = ref<"auto" | "fallback" | "parallel" | "single">("auto");
+const intent = ref<"general" | "news" | "academic">("general");
+const freshness = ref<"" | "day" | "week" | "month" | "year">("");
+const strictFilters = ref(false);
+const maxResults = ref(10);
+const selectedProviders = ref<string[]>([]);
+const includeDomainsText = ref("");
+const excludeDomainsText = ref("");
 
 const showMoreFilters = ref(false);
 const loading = ref(false);
@@ -53,6 +71,14 @@ const maxAttemptLatency = computed(() => {
   return Math.max(1, ...output.value.attempts.map((a) => a.latencyMs));
 });
 
+function toggleProvider(code: string) {
+  if (selectedProviders.value.includes(code)) {
+    selectedProviders.value = selectedProviders.value.filter((p) => p !== code);
+  } else {
+    selectedProviders.value = [...selectedProviders.value, code];
+  }
+}
+
 function hostOf(url: string): string {
   try {
     return new URL(url).hostname;
@@ -62,7 +88,7 @@ function hostOf(url: string): string {
 }
 
 async function runSearch() {
-  if (!form.query.trim()) return;
+  if (!query.value.trim()) return;
   loading.value = true;
   try {
     const splitCsv = (v: string) =>
@@ -70,24 +96,25 @@ async function runSearch() {
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
-    const includeDomains = splitCsv(form.includeDomainsText);
-    const excludeDomains = splitCsv(form.excludeDomainsText);
+    const includeDomains = splitCsv(includeDomainsText.value);
+    const excludeDomains = splitCsv(excludeDomainsText.value);
 
     output.value = await request<SearchOutput>("/api/admin/v1/search/playground", {
       method: "POST",
       body: JSON.stringify({
-        query: form.query.trim(),
-        strategy: form.strategy,
-        intent: form.intent,
-        maxResults: form.maxResults,
-        ...(form.freshness ? { freshness: form.freshness } : {}),
-        ...(form.providers.length ? { providers: form.providers } : {}),
+        query: query.value.trim(),
+        strategy: strategy.value,
+        intent: intent.value,
+        maxResults: maxResults.value,
+        strictFilters: strictFilters.value,
+        ...(freshness.value ? { freshness: freshness.value } : {}),
+        ...(selectedProviders.value.length ? { providers: selectedProviders.value } : {}),
         ...(includeDomains.length ? { includeDomains } : {}),
         ...(excludeDomains.length ? { excludeDomains } : {})
       })
     });
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "搜索失败");
+    toast.error(error instanceof Error ? error.message : "搜索失败");
   } finally {
     loading.value = false;
   }
@@ -95,136 +122,186 @@ async function runSearch() {
 </script>
 
 <template>
-  <div class="stack-md">
-    <form class="card stack-sm" @submit.prevent="runSearch">
-      <div style="display: grid; grid-template-columns: 1fr 150px auto; gap: 10px">
-        <el-input v-model="form.query" placeholder="输入检索词测试路由与融合效果..." size="large" clearable />
-        <el-select v-model="form.strategy" size="large">
-          <el-option label="auto（智能）" value="auto" />
-          <el-option label="fallback（兜底）" value="fallback" />
-          <el-option label="parallel（并发）" value="parallel" />
-          <el-option label="single（单源）" value="single" />
-        </el-select>
-        <el-button native-type="submit" type="primary" size="large" :loading="loading">
-          <AppIcon name="search" :size="15" style="margin-right: 6px" />
-          搜索
-        </el-button>
+  <div class="flex flex-col gap-5">
+    <form class="panel flex flex-col gap-3 p-4" @submit.prevent="runSearch">
+      <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_160px_auto]">
+        <input
+          v-model="query"
+          class="field"
+          placeholder="输入检索词测试路由与融合效果..."
+          required
+        />
+        <select v-model="strategy" class="field">
+          <option value="auto">auto（智能）</option>
+          <option value="fallback">fallback（兜底）</option>
+          <option value="parallel">parallel（并发）</option>
+          <option value="single">single（单源）</option>
+        </select>
+        <button type="submit" class="btn btn-primary btn-lg" :disabled="loading">
+          <AppIcon name="search" :size="15" />
+          {{ loading ? "搜索中..." : "搜索" }}
+        </button>
       </div>
 
-      <div class="row-inline" style="justify-content: space-between">
-        <div class="row-inline">
-          <el-select v-model="form.intent" size="small" style="width: 130px">
-            <el-option label="通用 (general)" value="general" />
-            <el-option label="新闻 (news)" value="news" />
-            <el-option label="学术 (academic)" value="academic" />
-          </el-select>
-          <el-select v-model="form.freshness" clearable placeholder="时间范围" size="small" style="width: 120px">
-            <el-option label="24 小时" value="day" />
-            <el-option label="1 周内" value="week" />
-            <el-option label="1 月内" value="month" />
-            <el-option label="1 年内" value="year" />
-          </el-select>
-          <el-select
-            v-model="form.providers"
-            multiple
-            collapse-tags
-            placeholder="指定渠道（默认自动）"
-            size="small"
-            style="width: 220px"
-          >
-            <el-option label="Keenable" value="keenable" />
-            <el-option label="Parallel" value="parallel" />
-            <el-option label="Exa" value="exa" />
-            <el-option label="Tavily" value="tavily" />
-            <el-option label="Linkup" value="linkup" />
-            <el-option label="Serper" value="serper" />
-            <el-option label="Brave" value="brave" />
-            <el-option label="Bocha" value="bocha" />
-            <el-option label="Zhipu" value="zhipu" />
-            <el-option label="Metaso" value="metaso" />
-            <el-option label="SearXNG" value="searxng" />
-            <el-option label="AnySearch" value="anysearch" />
-            <el-option label="DuckDuckGo" value="duckduckgo" />
-          </el-select>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <select v-model="intent" class="field field-sm w-auto">
+            <option value="general">通用 (general)</option>
+            <option value="news">新闻 (news)</option>
+            <option value="academic">学术 (academic)</option>
+          </select>
+
+          <select v-model="freshness" class="field field-sm w-auto">
+            <option value="">不限时间</option>
+            <option value="day">24 小时内</option>
+            <option value="week">1 周内</option>
+            <option value="month">1 月内</option>
+            <option value="year">1 年内</option>
+          </select>
+
+          <label class="inline-flex cursor-pointer items-center gap-1.5 text-[12px] px-2" style="color: var(--ink-secondary)">
+            <input v-model="strictFilters" type="checkbox" class="accent-[var(--accent)]" />
+            严格过滤 (strictFilters)
+          </label>
         </div>
 
-        <el-button link size="small" @click="showMoreFilters = !showMoreFilters">
-          {{ showMoreFilters ? "收起域名过滤" : "域名过滤 / 条数" }}
-        </el-button>
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          @click="showMoreFilters = !showMoreFilters"
+        >
+          {{ showMoreFilters ? "收起高级过滤" : "指定渠道 / 域名 / 条数" }}
+        </button>
       </div>
 
-      <div v-if="showMoreFilters" style="display: grid; grid-template-columns: 1fr 1fr 120px; gap: 10px">
-        <el-input v-model="form.includeDomainsText" size="small" placeholder="仅包含域名（逗号分隔）" />
-        <el-input v-model="form.excludeDomainsText" size="small" placeholder="排除域名（逗号分隔）" />
-        <el-input-number v-model="form.maxResults" :min="1" :max="50" size="small" />
+      <div v-if="showMoreFilters" class="flex flex-col gap-3 border-t pt-3">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[12px] mr-1" style="color: var(--muted)">指定渠道:</span>
+          <button
+            v-for="p in PROVIDER_OPTIONS"
+            :key="p"
+            type="button"
+            class="cursor-pointer rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition-colors"
+            :style="{
+              backgroundColor: selectedProviders.includes(p) ? 'var(--accent-soft)' : 'var(--surface-subtle)',
+              borderColor: selectedProviders.includes(p) ? 'var(--accent)' : 'var(--border)',
+              color: selectedProviders.includes(p) ? 'var(--accent)' : 'var(--ink-secondary)'
+            }"
+            @click="toggleProvider(p)"
+          >
+            {{ p }}
+          </button>
+        </div>
+        <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_1fr_110px]">
+          <input v-model="includeDomainsText" class="field field-sm" placeholder="仅包含域名（逗号分隔）" />
+          <input v-model="excludeDomainsText" class="field field-sm" placeholder="排除域名（逗号分隔）" />
+          <input v-model.number="maxResults" type="number" min="1" max="50" class="field field-sm num" />
+        </div>
       </div>
     </form>
 
-    <div v-if="output" class="split-workbench">
-      <section class="stack-sm">
-        <div class="row-inline" style="justify-content: space-between; padding: 0 2px">
-          <span class="muted num" style="font-size: 13px">
-            共 <strong style="color: var(--ink-primary)">{{ output.results.length }}</strong> 条结果
-            <template v-if="output.deduplicatedCount > 0">
-              （已去重 {{ output.deduplicatedCount }} 条）
-            </template>
-          </span>
+    <div v-if="output" class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+      <section class="flex flex-col gap-3 lg:col-span-8">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-0.5">
+          <div class="flex flex-wrap items-center gap-2 text-[13px]" style="color: var(--muted)">
+            <span class="num">
+              共 <strong style="color: var(--ink)">{{ output.results.length }}</strong> 条结果
+              <template v-if="output.deduplicatedCount > 0">
+                （已去重 {{ output.deduplicatedCount }} 条）
+              </template>
+            </span>
+            <StatusBadge
+              v-if="output.ignoredFilters?.length"
+              tone="warn"
+              :label="`已放宽: ${output.ignoredFilters.join(', ')}`"
+            />
+            <StatusBadge
+              v-if="output.unverifiedFreshnessCount"
+              tone="warn"
+              :label="`${output.unverifiedFreshnessCount} 条无发布日期`"
+            />
+          </div>
           <StatusBadge
             :tone="output.cacheHit ? 'info' : 'ok'"
             :label="output.cacheHit ? '命中缓存' : '实时上游'"
           />
         </div>
 
-        <article v-for="(item, idx) in output.results" :key="item.url" class="search-result">
-          <div class="row-inline" style="justify-content: space-between">
-            <span class="muted mono" style="font-size: 11.5px">
+        <article
+          v-for="(item, idx) in output.results"
+          :key="item.url"
+          class="panel flex flex-col gap-1.5 p-4 transition-colors hover:border-[var(--border-strong)]"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="mono text-[11.5px]" style="color: var(--muted)">
               #{{ idx + 1 }} · {{ hostOf(item.url) }}
+              <template v-if="item.publishedAt"> · {{ item.publishedAt.slice(0, 10) }}</template>
             </span>
-            <div class="row-inline" style="gap: 6px">
-              <span v-if="item.rrfScore" class="muted num" style="font-size: 11.5px">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span v-if="item.rrfScore" class="num text-[11.5px]" style="color: var(--muted)">
                 RRF {{ item.rrfScore.toFixed(4) }}
               </span>
               <span v-for="p in item.providers" :key="p" class="cap-chip">{{ p }}</span>
             </div>
           </div>
-          <a :href="item.url" target="_blank" rel="noopener noreferrer" class="search-result-title">
+
+          <a
+            :href="item.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="text-[14.5px] font-semibold leading-snug hover:underline"
+            style="color: var(--ink)"
+          >
             {{ item.title }}
           </a>
-          <div class="search-result-url">{{ item.url }}</div>
-          <p v-if="item.snippet" class="search-result-snippet">{{ item.snippet }}</p>
+          <div class="mono truncate text-[11.5px]" style="color: var(--accent)">{{ item.url }}</div>
+          <p v-if="item.snippet" class="m-0 text-[13px] leading-relaxed" style="color: var(--ink-secondary)">
+            {{ item.snippet }}
+          </p>
         </article>
 
-        <div v-if="output.results.length === 0" class="card muted" style="text-align: center; padding: 36px">
+        <div
+          v-if="output.results.length === 0"
+          class="panel p-9 text-center text-[13px]"
+          style="color: var(--muted)"
+        >
           当前查询未返回结果。
         </div>
       </section>
 
-      <aside class="card stack-sm">
-        <div class="card-header" style="margin-bottom: 4px">
-          <h3 class="card-title">执行轨迹 (Trace)</h3>
-          <span class="num mono" style="font-size: 12.5px; font-weight: 600">
-            {{ output.latencyMs }}ms
-          </span>
+      <aside class="panel flex flex-col gap-3 p-4 lg:col-span-4">
+        <div class="flex items-center justify-between">
+          <h3 class="m-0 text-[14.5px] font-semibold">执行轨迹 (Trace)</h3>
+          <span class="mono num text-[12.5px] font-semibold">{{ output.latencyMs }}ms</span>
         </div>
 
-        <div class="muted" style="font-size: 12px">
+        <div class="text-[12px]" style="color: var(--muted)">
           使用渠道：{{ output.providersUsed.join(", ") || "无" }}
         </div>
 
-        <div>
-          <div v-for="att in output.attempts" :key="att.provider + att.latencyMs" class="trace-row">
-            <div class="row-inline" style="justify-content: space-between; font-size: 12.5px">
-              <strong>{{ att.provider }}</strong>
-              <span class="num muted">{{ att.status }} · {{ att.latencyMs }}ms · {{ att.resultCount }}条</span>
+        <div class="flex flex-col divide-y">
+          <div
+            v-for="(att, idx) in output.attempts"
+            :key="att.provider + idx"
+            class="flex flex-col gap-1.5 py-2.5 first:pt-1 last:pb-1"
+          >
+            <div class="flex items-center justify-between text-[12.5px]">
+              <strong class="font-semibold">{{ att.provider }}</strong>
+              <span class="num" style="color: var(--muted)">
+                {{ att.status }} · {{ att.latencyMs }}ms · {{ att.resultCount }}条
+              </span>
             </div>
-            <div class="trace-bar-track">
+            <div class="h-1.5 w-full overflow-hidden rounded-full" style="background: var(--surface-subtle)">
               <div
-                class="trace-bar-fill"
-                :class="{ 'is-fail': att.status !== 'success' && att.status !== 'empty' }"
-                :style="{ width: `${Math.max(8, Math.round((att.latencyMs / maxAttemptLatency) * 100))}%` }"
+                class="h-full rounded-full transition-all"
+                :style="{
+                  width: `${Math.max(8, Math.round((att.latencyMs / maxAttemptLatency) * 100))}%`,
+                  backgroundColor:
+                    att.status === 'success' || att.status === 'empty' ? 'var(--accent)' : 'var(--danger)'
+                }"
               ></div>
             </div>
-            <div v-if="att.errorCode" style="font-size: 11.5px; color: var(--danger)">
+            <div v-if="att.errorCode" class="text-[11.5px]" style="color: var(--danger)">
               {{ att.errorCode }}: {{ att.errorMessage }}
             </div>
           </div>

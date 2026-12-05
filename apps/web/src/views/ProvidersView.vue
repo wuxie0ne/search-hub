@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { ElMessage, ElMessageBox } from "element-plus";
 import { request } from "@/api";
 import AppIcon from "@/components/AppIcon.vue";
 import StatusBadge from "@/components/StatusBadge.vue";
+import UiDrawer from "@/components/ui/UiDrawer.vue";
+import UiModal from "@/components/ui/UiModal.vue";
+import UiSwitch from "@/components/ui/UiSwitch.vue";
+import { askConfirm, toast } from "@/composables/useFeedback";
 
 interface ProviderItem {
   id: string;
@@ -57,6 +60,7 @@ const credLoading = ref(false);
 const testingId = ref<string | null>(null);
 const testingAnonymousCode = ref<string | null>(null);
 const showAdvanced = ref(false);
+const showSecret = ref(false);
 
 const keyForm = ref({
   alias: "",
@@ -79,7 +83,7 @@ async function loadProviders() {
     const res = await request<{ providers: ProviderItem[] }>("/api/admin/v1/providers");
     providers.value = res.providers;
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "加载渠道失败");
+    toast.error(error instanceof Error ? error.message : "加载渠道失败");
   } finally {
     loading.value = false;
   }
@@ -91,20 +95,22 @@ async function toggleEnabled(row: ProviderItem, enabled: boolean) {
       method: "PATCH",
       body: JSON.stringify({ enabled })
     });
-    ElMessage.success(`${row.name} 已${enabled ? "启用" : "停用"}`);
+    toast.success(`${row.name} 已${enabled ? "启用" : "停用"}`);
     await loadProviders();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "更新失败");
+    toast.error(error instanceof Error ? error.message : "更新失败");
     await loadProviders();
   }
 }
 
 function openSettings(row: ProviderItem) {
   editingProvider.value = row;
-  providerForm.value.priority = row.priority;
-  providerForm.value.weight = row.weight;
-  providerForm.value.timeoutMs = row.timeoutMs;
-  providerForm.value.baseUrl = row.baseUrl ?? "";
+  providerForm.value = {
+    priority: row.priority,
+    weight: row.weight,
+    timeoutMs: row.timeoutMs,
+    baseUrl: row.baseUrl ?? ""
+  };
   settingsOpen.value = true;
 }
 
@@ -121,10 +127,10 @@ async function saveProviderSettings() {
       })
     });
     settingsOpen.value = false;
-    ElMessage.success("渠道参数已保存");
+    toast.success("渠道参数已保存");
     await loadProviders();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "保存失败");
+    toast.error(error instanceof Error ? error.message : "保存失败");
   }
 }
 
@@ -141,6 +147,8 @@ async function loadCredentials(code: string) {
       `/api/admin/v1/credentials?provider=${encodeURIComponent(code)}`
     );
     credentials.value = res.credentials;
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "加载凭据失败");
   } finally {
     credLoading.value = false;
   }
@@ -161,10 +169,10 @@ async function addCredential() {
     });
     keyForm.value.alias = "";
     keyForm.value.secret = "";
-    ElMessage.success("API Key 已添加");
+    toast.success("API Key 已添加");
     await Promise.all([loadCredentials(activeProvider.value.id), loadProviders()]);
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "添加失败");
+    toast.error(error instanceof Error ? error.message : "添加失败");
   }
 }
 
@@ -175,9 +183,9 @@ async function testAnonymous(code: string, name: string) {
       `/api/admin/v1/providers/${code}/test`,
       { method: "POST" }
     );
-    ElMessage.success(`${name} 匿名测活成功：${res.latencyMs}ms，返回 ${res.resultCount} 条结果`);
+    toast.success(`${name} 匿名测活成功：${res.latencyMs}ms，返回 ${res.resultCount} 条结果`);
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "匿名测活失败");
+    toast.error(error instanceof Error ? error.message : "匿名测活失败");
   } finally {
     testingAnonymousCode.value = null;
   }
@@ -190,9 +198,9 @@ async function testCredential(cred: CredentialItem) {
       `/api/admin/v1/credentials/${cred.id}/test`,
       { method: "POST" }
     );
-    ElMessage.success(`测活成功：${res.latencyMs}ms，返回 ${res.resultCount} 条结果`);
+    toast.success(`测活成功：${res.latencyMs}ms，返回 ${res.resultCount} 条结果`);
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "测活失败");
+    toast.error(error instanceof Error ? error.message : "测活失败");
   } finally {
     testingId.value = null;
     if (activeProvider.value) {
@@ -213,9 +221,10 @@ async function toggleCredentialStatus(cred: CredentialItem) {
 }
 
 async function deleteCredential(cred: CredentialItem) {
-  await ElMessageBox.confirm(`确认删除凭据 "${cred.alias}"？`, "删除确认", { type: "warning" });
+  const ok = await askConfirm(`确认删除凭据 "${cred.alias}"？`, "删除凭据");
+  if (!ok) return;
   await request(`/api/admin/v1/credentials/${cred.id}`, { method: "DELETE" });
-  ElMessage.success("凭据已删除");
+  toast.success("凭据已删除");
   if (activeProvider.value) {
     await Promise.all([loadCredentials(activeProvider.value.id), loadProviders()]);
   }
@@ -225,149 +234,240 @@ onMounted(loadProviders);
 </script>
 
 <template>
-  <div>
-    <div v-loading="loading" class="card stack-md">
-    <div class="card-header" style="margin-bottom: 0">
+  <div class="panel flex flex-col gap-4 p-5">
+    <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h2 class="card-title">已集成搜索渠道（{{ providers.length }}）</h2>
-        <p class="card-desc">配置渠道开关、路由优先级，并在 Key 池中添加与测活 API 密钥。</p>
+        <h2 class="m-0 text-[15.5px] font-semibold">已集成搜索渠道（{{ providers.length }}）</h2>
+        <p class="mt-1 mb-0 text-[12.5px]" style="color: var(--muted)">
+          配置渠道开关、路由优先级与权重，并在 Key 池中添加或测活 API 密钥。
+        </p>
       </div>
-      <el-button size="small" @click="loadProviders">
-        <AppIcon name="refresh" :size="14" style="margin-right: 5px" />
-        刷新
-      </el-button>
+      <button type="button" class="btn btn-sm" :disabled="loading" @click="loadProviders">
+        <AppIcon name="refresh" :size="14" />
+        {{ loading ? "刷新中..." : "刷新" }}
+      </button>
     </div>
 
-    <div class="stack-sm">
-      <div v-for="p in providers" :key="p.id" class="provider-row">
-        <div class="stack-sm" style="gap: 6px; min-width: 0">
-          <div class="row-inline" style="gap: 8px">
-            <strong style="font-size: 14.5px">{{ p.name }}</strong>
-            <StatusBadge
-              v-if="p.credentialMode === 'optional'"
-              tone="info"
-              label="支持免 Key 匿名"
-            />
+    <div class="flex flex-col gap-2.5">
+      <div
+        v-for="p in providers"
+        :key="p.id"
+        class="flex flex-col justify-between gap-3 rounded-xl border p-4 transition-colors md:flex-row md:items-center"
+        :style="{ backgroundColor: 'var(--surface-subtle)' }"
+      >
+        <div class="flex min-w-0 flex-col gap-1.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <strong class="text-[14.5px] font-semibold">{{ p.name }}</strong>
+            <StatusBadge v-if="p.credentialMode === 'optional'" tone="info" label="支持免 Key 匿名" />
             <StatusBadge
               :tone="p.circuitState === 'closed' ? 'ok' : 'danger'"
               :label="p.circuitState === 'closed' ? '正常' : '熔断'"
             />
-            <span class="muted num" style="font-size: 12px">
-              优先级 {{ p.priority }} · 超时 {{ p.timeoutMs }}ms
+            <span class="num text-[12px]" style="color: var(--muted)">
+              优先级 {{ p.priority }} · 权重 {{ p.weight }} · 超时 {{ p.timeoutMs }}ms
             </span>
           </div>
-          <div class="muted" style="font-size: 12.5px">{{ p.description }}</div>
-          <div class="row-inline" style="gap: 6px">
+          <div class="text-[12.5px]" style="color: var(--ink-secondary)">{{ p.description }}</div>
+          <div class="flex flex-wrap gap-1.5 pt-0.5">
             <span v-for="cap in p.capabilities" :key="cap" class="cap-chip">{{ cap }}</span>
           </div>
         </div>
 
-        <div class="row-inline" style="gap: 12px; flex-shrink: 0">
-          <div style="text-align: right; font-size: 12.5px" class="num">
+        <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div class="num text-right text-[12.5px] mr-1">
             <template v-if="p.credentialMode === 'optional' && p.credentialCount === 0">
-              <div style="font-weight: 600; color: var(--info)">免 Key 匿名</div>
-              <div class="muted" style="font-size: 11px">可直接启用</div>
+              <div class="font-semibold" style="color: var(--info)">免 Key 匿名</div>
+              <div class="text-[11px]" style="color: var(--muted)">可直接启用</div>
             </template>
             <template v-else>
-              <div style="font-weight: 600">{{ p.activeCredentialCount }} / {{ p.credentialCount }}</div>
-              <div class="muted" style="font-size: 11px">可用 Key</div>
+              <div class="font-semibold">{{ p.activeCredentialCount }} / {{ p.credentialCount }}</div>
+              <div class="text-[11px]" style="color: var(--muted)">可用 Key</div>
             </template>
           </div>
-          <el-switch :model-value="p.enabled" @change="(v: boolean) => toggleEnabled(p, v)" />
-          <el-button
+
+          <UiSwitch
+            :model-value="p.enabled"
+            :label="`切换 ${p.name}`"
+            @update:model-value="(v: boolean) => toggleEnabled(p, v)"
+          />
+
+          <button
             v-if="p.credentialMode === 'optional'"
-            size="small"
-            :loading="testingAnonymousCode === p.id"
+            type="button"
+            class="btn btn-sm"
+            :disabled="testingAnonymousCode === p.id"
             @click="testAnonymous(p.id, p.name)"
           >
-            匿名测活
-          </el-button>
-          <el-button size="small" @click="openSettings(p)">
-            <AppIcon name="sliders" :size="14" style="margin-right: 4px" />
+            {{ testingAnonymousCode === p.id ? "测活中..." : "匿名测活" }}
+          </button>
+
+          <button type="button" class="btn btn-sm" @click="openSettings(p)">
+            <AppIcon name="sliders" :size="13" />
             参数
-          </el-button>
-          <el-button size="small" type="primary" plain @click="openKeys(p)">
-            <AppIcon name="key" :size="14" style="margin-right: 4px" />
+          </button>
+
+          <button type="button" class="btn btn-primary btn-sm" @click="openKeys(p)">
+            <AppIcon name="key" :size="13" />
             Key 池
-          </el-button>
+          </button>
         </div>
       </div>
     </div>
   </div>
 
-  <el-dialog v-model="settingsOpen" :title="settingsTitle" width="440px">
-    <el-form label-position="top">
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px">
-        <el-form-item label="路由优先级（越小越优先）">
-          <el-input-number v-model="providerForm.priority" :min="0" :max="1000" style="width: 100%" />
-        </el-form-item>
-        <el-form-item label="单次超时 (ms)">
-          <el-input-number v-model="providerForm.timeoutMs" :min="500" :max="60000" :step="500" style="width: 100%" />
-        </el-form-item>
+  <UiModal :open="settingsOpen" :title="settingsTitle" width="460px" @close="settingsOpen = false">
+    <div class="flex flex-col gap-4">
+      <div class="grid grid-cols-3 gap-3">
+        <div>
+          <label class="mb-1.5 block text-[12px] font-medium" style="color: var(--ink-secondary)">
+            优先级（越小越前）
+          </label>
+          <input v-model.number="providerForm.priority" type="number" min="0" max="10000" class="field num" />
+        </div>
+        <div>
+          <label class="mb-1.5 block text-[12px] font-medium" style="color: var(--ink-secondary)">
+            RRF 权重
+          </label>
+          <input v-model.number="providerForm.weight" type="number" min="1" max="1000" class="field num" />
+        </div>
+        <div>
+          <label class="mb-1.5 block text-[12px] font-medium" style="color: var(--ink-secondary)">
+            超时 (ms)
+          </label>
+          <input
+            v-model.number="providerForm.timeoutMs"
+            type="number"
+            min="500"
+            max="120000"
+            step="500"
+            class="field num"
+          />
+        </div>
       </div>
-      <el-form-item :label="baseUrlLabel">
-        <el-input v-model="providerForm.baseUrl" placeholder="https://..." />
-      </el-form-item>
-    </el-form>
+      <div>
+        <label class="mb-1.5 block text-[12px] font-medium" style="color: var(--ink-secondary)">
+          {{ baseUrlLabel }}
+        </label>
+        <input v-model="providerForm.baseUrl" class="field mono" placeholder="https://..." />
+      </div>
+    </div>
     <template #footer>
-      <el-button @click="settingsOpen = false">取消</el-button>
-      <el-button type="primary" @click="saveProviderSettings">保存</el-button>
+      <button type="button" class="btn" @click="settingsOpen = false">取消</button>
+      <button type="button" class="btn btn-primary" @click="saveProviderSettings">保存</button>
     </template>
-  </el-dialog>
+  </UiModal>
 
-  <el-drawer v-model="drawerOpen" :title="drawerTitle" size="640px">
-    <div class="stack-md">
-      <el-alert
+  <UiDrawer :open="drawerOpen" :title="drawerTitle" width="660px" @close="drawerOpen = false">
+    <div class="flex flex-col gap-4">
+      <div
         v-if="activeProvider?.credentialMode === 'optional'"
-        type="info"
-        :closable="false"
-        show-icon
-        title="该渠道支持免 Key 匿名搜索"
-        description="即使不添加任何 API Key，启用渠道后也可直接匿名调用；配置 Key 后将优先使用您的 Key 以获得更高配额与稳定性。"
-      />
-      <form class="card stack-sm" @submit.prevent="addCredential">
-        <div class="row-inline" style="justify-content: space-between">
-          <strong style="font-size: 13.5px">添加 API Key</strong>
-          <el-button link size="small" @click="showAdvanced = !showAdvanced">
+        class="rounded-xl border px-4 py-3 text-[12.5px] leading-relaxed"
+        style="background: var(--info-bg); border-color: var(--info); color: var(--ink)"
+      >
+        <div class="font-semibold">该渠道支持免 Key 匿名搜索</div>
+        <div style="color: var(--ink-secondary)">
+          不添加 API Key 也可直接启用并匿名调用；配置 Key 后优先使用您的 Key，耗尽或限流时自动回退匿名模式。
+        </div>
+      </div>
+
+      <form class="panel flex flex-col gap-3 p-4" @submit.prevent="addCredential">
+        <div class="flex items-center justify-between">
+          <strong class="text-[13.5px]">添加 API Key</strong>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            @click="showAdvanced = !showAdvanced"
+          >
             {{ showAdvanced ? "收起高级参数" : "高级参数（权重/并发/RPM）" }}
-          </el-button>
+          </button>
         </div>
-        <div style="display: grid; grid-template-columns: 160px 1fr auto; gap: 8px">
-          <el-input v-model="keyForm.alias" placeholder="别名（可选）" />
-          <el-input v-model="keyForm.secret" type="password" show-password placeholder="粘贴 API Key *" />
-          <el-button native-type="submit" type="primary">添加</el-button>
+
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-[150px_1fr_auto]">
+          <input v-model="keyForm.alias" class="field field-sm" placeholder="别名（可选）" />
+          <div class="relative">
+            <input
+              v-model="keyForm.secret"
+              :type="showSecret ? 'text' : 'password'"
+              class="field field-sm pr-9 mono"
+              placeholder="粘贴 API Key *"
+              required
+            />
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm absolute top-1/2 right-0.5 -translate-y-1/2 p-1"
+              @click="showSecret = !showSecret"
+            >
+              <AppIcon :name="showSecret ? 'eye-off' : 'eye'" :size="14" />
+            </button>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">添加</button>
         </div>
-        <div v-if="showAdvanced" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px">
-          <el-input-number v-model="keyForm.weight" :min="1" :max="100" placeholder="权重" />
-          <el-input-number v-model="keyForm.maxConcurrency" :min="1" :max="100" placeholder="最大并发" />
-          <el-input-number v-model="keyForm.rpmLimit" :min="1" placeholder="RPM 限制" />
+
+        <div v-if="showAdvanced" class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="mb-1 block text-[11px]" style="color: var(--muted)">权重</label>
+            <input v-model.number="keyForm.weight" type="number" min="1" max="100" class="field field-sm num" />
+          </div>
+          <div>
+            <label class="mb-1 block text-[11px]" style="color: var(--muted)">最大并发</label>
+            <input v-model.number="keyForm.maxConcurrency" type="number" min="1" max="100" class="field field-sm num" />
+          </div>
+          <div>
+            <label class="mb-1 block text-[11px]" style="color: var(--muted)">RPM 限制</label>
+            <input v-model.number="keyForm.rpmLimit" type="number" min="1" class="field field-sm num" placeholder="不限" />
+          </div>
         </div>
       </form>
 
-      <el-table v-loading="credLoading" :data="credentials" size="small">
-        <el-table-column prop="alias" label="别名" min-width="110" />
-        <el-table-column label="状态" width="95">
-          <template #default="{ row }">
-            <StatusBadge :tone="statusTone(row.status)" :label="row.status" />
-          </template>
-        </el-table-column>
-        <el-table-column label="请求 / 失败" width="95" class-name="num">
-          <template #default="{ row }">{{ row.totalRequests }} / {{ row.totalFailures }}</template>
-        </el-table-column>
-        <el-table-column prop="lastError" label="最近报错" min-width="120" show-overflow-tooltip />
-        <el-table-column label="操作" width="185" align="right">
-          <template #default="{ row }">
-            <el-button size="small" :loading="testingId === row.id" @click="testCredential(row)">
-              测活
-            </el-button>
-            <el-button size="small" @click="toggleCredentialStatus(row)">
-              {{ row.status === "active" ? "停用" : "启用" }}
-            </el-button>
-            <el-button size="small" type="danger" text @click="deleteCredential(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      <div class="panel overflow-hidden">
+        <div v-if="credLoading" class="p-6 text-center text-[13px]" style="color: var(--muted)">
+          正在加载凭据...
+        </div>
+        <div v-else-if="credentials.length === 0" class="p-6 text-center text-[13px]" style="color: var(--muted)">
+          暂无已配置的 API Key
+        </div>
+        <table v-else class="data-table">
+          <thead>
+            <tr>
+              <th>别名</th>
+              <th>状态</th>
+              <th>请求 / 失败</th>
+              <th>最近报错</th>
+              <th style="text-align: right">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in credentials" :key="row.id">
+              <td class="font-medium">{{ row.alias }}</td>
+              <td>
+                <StatusBadge :tone="statusTone(row.status)" :label="row.status" />
+              </td>
+              <td class="num">{{ row.totalRequests }} / {{ row.totalFailures }}</td>
+              <td class="max-w-[140px] truncate text-[12px]" style="color: var(--muted)" :title="row.lastError ?? ''">
+                {{ row.lastError || "-" }}
+              </td>
+              <td style="text-align: right">
+                <div class="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    :disabled="testingId === row.id"
+                    @click="testCredential(row)"
+                  >
+                    {{ testingId === row.id ? "..." : "测活" }}
+                  </button>
+                  <button type="button" class="btn btn-sm" @click="toggleCredentialStatus(row)">
+                    {{ row.status === "active" ? "停用" : "启用" }}
+                  </button>
+                  <button type="button" class="btn btn-danger-ghost btn-sm" @click="deleteCredential(row)">
+                    删除
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
-  </el-drawer>
-  </div>
+  </UiDrawer>
 </template>

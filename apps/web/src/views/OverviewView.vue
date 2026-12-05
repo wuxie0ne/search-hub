@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { ElMessage } from "element-plus";
 import { request } from "@/api";
 import { copyText } from "@/clipboard";
 import AppIcon from "@/components/AppIcon.vue";
 import StatusBadge from "@/components/StatusBadge.vue";
+import { toast } from "@/composables/useFeedback";
 
 interface OverviewData {
   publicOrigin: string;
@@ -38,6 +38,13 @@ const overview = ref<OverviewData | null>(null);
 const providers = ref<ProviderSummary[]>([]);
 const loading = ref(false);
 const activeTab = ref<"codex" | "claude" | "mcp" | "curl">("codex");
+
+const tabs = [
+  { id: "codex", label: "Codex" },
+  { id: "claude", label: "Claude Code" },
+  { id: "mcp", label: "MCP JSON" },
+  { id: "curl", label: "REST cURL" }
+] as const;
 
 const resolvedOrigin = computed(() => {
   const browserOrigin =
@@ -105,7 +112,7 @@ async function load() {
     overview.value = ov;
     providers.value = pr.providers;
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "加载概览失败");
+    toast.error(error instanceof Error ? error.message : "加载概览失败");
   } finally {
     loading.value = false;
   }
@@ -113,86 +120,112 @@ async function load() {
 
 async function copySnippet() {
   await copyText(currentSnippet.value);
-  ElMessage.success("配置已复制到剪贴板");
+  toast.success("配置已复制到剪贴板");
 }
 
 onMounted(load);
 </script>
 
 <template>
-  <div v-loading="loading" class="stack-md">
-    <section v-if="overview" class="kpi-grid">
-      <article class="kpi-card">
-        <span class="kpi-label">已启用渠道</span>
-        <span class="kpi-value">{{ overview.enabledProviders }} / {{ overview.totalProviders }}</span>
-        <span class="kpi-sub">Phase 1 精选优质搜索源</span>
+  <div class="flex flex-col gap-5">
+    <section v-if="overview" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <article class="panel flex flex-col gap-1.5 p-4">
+        <span class="text-[12px] font-medium" style="color: var(--muted)">已启用渠道</span>
+        <span class="num text-[26px] font-bold tracking-tight">
+          {{ overview.enabledProviders }}
+          <span class="text-[15px] font-medium" style="color: var(--muted)">/ {{ overview.totalProviders }}</span>
+        </span>
+        <span class="text-[12px]" style="color: var(--muted)">精选搜索源运行态</span>
       </article>
-      <article class="kpi-card">
-        <span class="kpi-label">可用 API Key</span>
-        <span class="kpi-value">{{ overview.activeCredentials }} / {{ overview.totalCredentials }}</span>
-        <span class="kpi-sub">Key 池健康凭据</span>
+
+      <article class="panel flex flex-col gap-1.5 p-4">
+        <span class="text-[12px] font-medium" style="color: var(--muted)">可用 API Key</span>
+        <span class="num text-[26px] font-bold tracking-tight">
+          {{ overview.activeCredentials }}
+          <span class="text-[15px] font-medium" style="color: var(--muted)">/ {{ overview.totalCredentials }}</span>
+        </span>
+        <span class="text-[12px]" style="color: var(--muted)">Key 池健康凭据</span>
       </article>
-      <article class="kpi-card">
-        <span class="kpi-label">24h 搜索请求</span>
-        <span class="kpi-value">{{ overview.stats24h.totalRequests }}</span>
-        <span class="kpi-sub">成功率 {{ Math.round(overview.stats24h.successRate * 100) }}%</span>
+
+      <article class="panel flex flex-col gap-1.5 p-4">
+        <span class="text-[12px] font-medium" style="color: var(--muted)">24h 搜索请求</span>
+        <span class="num text-[26px] font-bold tracking-tight">{{ overview.stats24h.totalRequests }}</span>
+        <span class="num text-[12px]" style="color: var(--muted)">
+          成功率 {{ Math.round(overview.stats24h.successRate * 100) }}%
+        </span>
       </article>
-      <article class="kpi-card">
-        <span class="kpi-label">平均响应耗时</span>
-        <span class="kpi-value">{{ overview.stats24h.avgLatencyMs }}ms</span>
-        <span class="kpi-sub">缓存命中率 {{ Math.round(overview.stats24h.cacheHitRate * 100) }}%</span>
+
+      <article class="panel flex flex-col gap-1.5 p-4">
+        <span class="text-[12px] font-medium" style="color: var(--muted)">平均响应耗时</span>
+        <span class="num text-[26px] font-bold tracking-tight">{{ overview.stats24h.avgLatencyMs }}ms</span>
+        <span class="num text-[12px]" style="color: var(--muted)">
+          缓存命中率 {{ Math.round(overview.stats24h.cacheHitRate * 100) }}%
+        </span>
       </article>
     </section>
 
-    <section class="split-7-5">
-      <div class="card">
-        <div class="card-header">
+    <div v-else-if="loading" class="panel p-8 text-center text-[13px]" style="color: var(--muted)">
+      正在加载网关概览...
+    </div>
+
+    <section class="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <div class="panel flex flex-col gap-4 p-5 lg:col-span-7">
+        <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 class="card-title">快速接入 Agent</h2>
-            <p class="card-desc">
+            <h2 class="m-0 text-[15px] font-semibold">快速接入 Agent</h2>
+            <p class="mt-1 mb-0 text-[12.5px]" style="color: var(--muted)">
               MCP 地址：<span class="mono">{{ resolvedMcpEndpoint }}</span>
             </p>
           </div>
-          <div class="row-inline">
-            <el-button size="small" @click="copySnippet">
-              <AppIcon name="copy" :size="14" style="margin-right: 5px" />
-              复制配置
-            </el-button>
-          </div>
+          <button type="button" class="btn btn-sm" @click="copySnippet">
+            <AppIcon name="copy" :size="14" />
+            复制配置
+          </button>
         </div>
 
-        <el-tabs v-model="activeTab">
-          <el-tab-pane label="Codex" name="codex" />
-          <el-tab-pane label="Claude Code" name="claude" />
-          <el-tab-pane label="MCP JSON" name="mcp" />
-          <el-tab-pane label="REST cURL" name="curl" />
-        </el-tabs>
+        <div class="inline-flex flex-wrap gap-1 rounded-lg border p-1 self-start" style="background: var(--surface-subtle)">
+          <button
+            v-for="tab in tabs"
+            :key="tab.id"
+            type="button"
+            class="rounded-md px-3 py-1.5 text-[12.5px] font-medium transition-colors cursor-pointer border-0"
+            :style="{
+              backgroundColor: activeTab === tab.id ? 'var(--surface)' : 'transparent',
+              color: activeTab === tab.id ? 'var(--ink)' : 'var(--muted)',
+              boxShadow: activeTab === tab.id ? 'var(--shadow-sm)' : 'none'
+            }"
+            @click="activeTab = tab.id"
+          >
+            {{ tab.label }}
+          </button>
+        </div>
 
         <pre class="code-box">{{ currentSnippet }}</pre>
       </div>
 
-      <div class="card">
-        <div class="card-header">
+      <div class="panel flex flex-col gap-3 p-5 lg:col-span-5">
+        <div class="flex items-start justify-between gap-2">
           <div>
-            <h2 class="card-title">渠道健康矩阵</h2>
-            <p class="card-desc">实时开关、熔断器与凭据状态</p>
+            <h2 class="m-0 text-[15px] font-semibold">渠道健康矩阵</h2>
+            <p class="mt-1 mb-0 text-[12.5px]" style="color: var(--muted)">实时开关、熔断器与凭据状态</p>
           </div>
-          <el-button size="small" text @click="router.push('/providers')">配置渠道 →</el-button>
+          <button type="button" class="btn btn-ghost btn-sm" @click="router.push('/providers')">
+            配置渠道 →
+          </button>
         </div>
 
-        <div class="stack-sm">
+        <div class="divide-y">
           <div
             v-for="p in providers"
             :key="p.id"
-            class="row-inline"
-            style="justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--border-subtle)"
+            class="flex items-center justify-between gap-2 py-2.5 first:pt-1 last:pb-1"
           >
-            <div>
-              <div class="row-inline" style="gap: 6px">
-                <span style="font-weight: 600; font-size: 13.5px">{{ p.name }}</span>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[13.5px] font-semibold truncate">{{ p.name }}</span>
                 <StatusBadge v-if="p.credentialMode === 'optional'" tone="info" label="免 Key" />
               </div>
-              <div class="muted num" style="font-size: 12px">
+              <div class="num text-[12px]" style="color: var(--muted)">
                 <template v-if="p.credentialMode === 'optional' && p.credentialCount === 0">
                   匿名直连可用
                 </template>
@@ -201,14 +234,14 @@ onMounted(load);
                 </template>
               </div>
             </div>
-            <div class="row-inline">
+            <div class="flex items-center gap-1.5 shrink-0">
               <StatusBadge
                 :tone="p.circuitState === 'closed' ? 'ok' : 'danger'"
-                :label="p.circuitState === 'closed' ? '电路正常' : '熔断中'"
+                :label="p.circuitState === 'closed' ? '正常' : '熔断'"
               />
               <StatusBadge
                 :tone="p.enabled ? 'ok' : 'muted'"
-                :label="p.enabled ? '已启用' : '未启用'"
+                :label="p.enabled ? '启用' : '停用'"
               />
             </div>
           </div>

@@ -9,43 +9,25 @@ const props = defineProps<{
 const palette = computed(() => {
   switch (props.tone) {
     case "ok":
-      return { bg: "var(--ok-bg)", color: "#047857", dot: "var(--ok)" };
+      return { bg: "var(--ok-bg)", color: "var(--ok-ink)", dot: "var(--ok)" };
     case "warn":
-      return { bg: "var(--warn-bg)", color: "#b45309", dot: "var(--warn)" };
+      return { bg: "var(--warn-bg)", color: "var(--warn-ink)", dot: "var(--warn)" };
     case "danger":
-      return { bg: "var(--danger-bg)", color: "#b91c1c", dot: "var(--danger)" };
+      return { bg: "var(--danger-bg)", color: "var(--danger-ink)", dot: "var(--danger)" };
     case "info":
-      return { bg: "var(--info-bg)", color: "#4338ca", dot: "var(--info)" };
+      return { bg: "var(--info-bg)", color: "var(--info-ink)", dot: "var(--info)" };
     default:
-      return { bg: "var(--bg-subtle)", color: "var(--ink-secondary)", dot: "#94a3b8" };
+      return { bg: "var(--surface-subtle)", color: "var(--muted)", dot: "var(--muted)" };
   }
 });
 </script>
 
 <template>
   <span
-    class="status-badge"
+    class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium whitespace-nowrap"
     :style="{ backgroundColor: palette.bg, color: palette.color }"
   >
-    <span class="status-badge-dot" :style="{ backgroundColor: palette.dot }"></span>
+    <span class="h-1.5 w-1.5 rounded-full" :style="{ backgroundColor: palette.dot }"></span>
     <span>{{ label }}</span>
   </span>
 </template>
-
-<style scoped>
-.status-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.status-badge-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
-</style>

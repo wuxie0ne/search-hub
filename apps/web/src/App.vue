@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, watchEffect } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import zhCn from "element-plus/es/locale/lang/zh-cn";
 import AppIcon from "@/components/AppIcon.vue";
+import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
+import ToastHost from "@/components/ui/ToastHost.vue";
+import { useTheme } from "@/composables/useTheme";
 import { useAuthStore } from "@/stores/auth";
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const { theme, toggleTheme } = useTheme();
 const publicPage = computed(() => Boolean(route.meta.public));
 
 const navigation = [
@@ -38,52 +41,92 @@ async function logout() {
 </script>
 
 <template>
-  <el-config-provider :locale="zhCn">
-    <router-view v-if="publicPage" />
-    <div v-else class="app-shell">
-      <aside class="sidebar">
-        <div class="brand">
-          <span class="brand-mark">S</span>
-          <div>
-            <div class="brand-title">SearchHub</div>
-            <div class="brand-sub">AI Search Gateway</div>
-          </div>
+  <router-view v-if="publicPage" />
+  <div v-else class="flex min-h-screen w-full">
+    <aside
+      class="sticky top-0 flex h-screen w-[228px] shrink-0 flex-col border-r px-3 py-4"
+      style="background-color: var(--surface)"
+    >
+      <div class="flex items-center gap-2.5 px-2 pb-5">
+        <span
+          class="flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold"
+          style="background-color: var(--accent); color: var(--accent-fg)"
+        >
+          S
+        </span>
+        <div>
+          <div class="text-[14.5px] font-bold tracking-tight leading-tight">SearchHub</div>
+          <div class="text-[11px]" style="color: var(--muted)">AI Search Gateway</div>
         </div>
+      </div>
 
-        <nav class="nav-list">
-          <router-link
-            v-for="item in navigation"
-            :key="item.path"
-            :to="item.path"
-            class="nav-item"
+      <nav class="flex flex-1 flex-col gap-1">
+        <router-link
+          v-for="item in navigation"
+          :key="item.path"
+          :to="item.path"
+          v-slot="{ isActive }"
+          custom
+        >
+          <a
+            :href="item.path"
+            class="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13.5px] font-medium transition-colors"
+            :style="{
+              backgroundColor: isActive ? 'var(--accent-soft)' : 'transparent',
+              color: isActive ? 'var(--accent)' : 'var(--ink-secondary)'
+            }"
+            @click.prevent="router.push(item.path)"
           >
             <AppIcon :name="item.icon" :size="16" />
             <span>{{ item.label }}</span>
-          </router-link>
-        </nav>
+          </a>
+        </router-link>
+      </nav>
 
-        <div class="sidebar-footer">
-          <div class="user-pill">
-            <span class="user-dot"></span>
-            <span>{{ auth.user?.username }}</span>
-          </div>
-          <button class="icon-btn" title="退出登录" @click="logout">
+      <div class="flex items-center justify-between border-t pt-3 mt-3 px-1">
+        <div class="flex items-center gap-2 text-[12.5px] font-medium min-w-0">
+          <span class="h-2 w-2 rounded-full shrink-0" style="background-color: var(--ok)"></span>
+          <span class="truncate">{{ auth.user?.username ?? "admin" }}</span>
+        </div>
+        <div class="flex items-center gap-1">
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm p-1.5"
+            :title="theme === 'dark' ? '切换浅色模式' : '切换深色模式'"
+            @click="toggleTheme"
+          >
+            <AppIcon :name="theme === 'dark' ? 'sun' : 'moon'" :size="15" />
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm p-1.5"
+            title="退出登录"
+            @click="logout"
+          >
             <AppIcon name="logout" :size="15" />
           </button>
         </div>
-      </aside>
-
-      <div class="main-area">
-        <header class="topbar">
-          <h1 class="topbar-title">{{ String(route.meta.title ?? "SearchHub") }}</h1>
-          <div class="topbar-meta">
-            <span>MCP + REST Gateway</span>
-          </div>
-        </header>
-        <main class="page-body">
-          <router-view />
-        </main>
       </div>
+    </aside>
+
+    <div class="flex min-w-0 flex-1 flex-col">
+      <header
+        class="sticky top-0 z-20 flex h-13 items-center justify-between border-b px-6 backdrop-blur-md"
+        style="background-color: color-mix(in srgb, var(--surface) 86%, transparent)"
+      >
+        <h1 class="m-0 text-[15px] font-semibold tracking-tight">
+          {{ String(route.meta.title ?? "SearchHub") }}
+        </h1>
+        <div class="flex items-center gap-3 text-[12px]" style="color: var(--muted)">
+          <span class="mono">MCP + REST Gateway</span>
+        </div>
+      </header>
+      <main class="mx-auto w-full max-w-[1320px] flex-1 p-6">
+        <router-view />
+      </main>
     </div>
-  </el-config-provider>
+  </div>
+
+  <ToastHost />
+  <ConfirmDialog />
 </template>

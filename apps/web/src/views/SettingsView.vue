@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
-import { ElMessage } from "element-plus";
+import { onMounted, ref } from "vue";
 import { request } from "@/api";
+import { toast } from "@/composables/useFeedback";
 
-const form = reactive({
+const form = ref({
   autoMaxProviders: 2,
   parallelMaxProviders: 3,
   searchTimeoutMs: 30000
@@ -14,8 +14,10 @@ const saving = ref(false);
 async function load() {
   loading.value = true;
   try {
-    const res = await request<{ routing: typeof form }>("/api/admin/v1/settings");
-    Object.assign(form, res.routing);
+    const res = await request<{ routing: typeof form.value }>("/api/admin/v1/settings");
+    form.value = { ...res.routing };
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : "加载设置失败");
   } finally {
     loading.value = false;
   }
@@ -26,11 +28,11 @@ async function save() {
   try {
     await request("/api/admin/v1/settings/routing", {
       method: "PUT",
-      body: JSON.stringify(form)
+      body: JSON.stringify(form.value)
     });
-    ElMessage.success("路由配置已保存并立即生效");
+    toast.success("路由配置已保存并立即生效");
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "保存失败");
+    toast.error(error instanceof Error ? error.message : "保存失败");
   } finally {
     saving.value = false;
   }
@@ -40,23 +42,50 @@ onMounted(load);
 </script>
 
 <template>
-  <section v-loading="loading" class="card stack-md" style="max-width: 580px">
+  <section class="panel flex max-w-[560px] flex-col gap-5 p-6">
     <div>
-      <h2 class="card-title">路由策略默认参数</h2>
-      <p class="card-desc">调整后将即时更新内存中的 SearchRouter 策略，无需重启服务。</p>
+      <h2 class="m-0 text-[16px] font-semibold">路由策略默认参数</h2>
+      <p class="mt-1 mb-0 text-[13px]" style="color: var(--muted)">
+        调整后将即时更新内存中的 SearchRouter 策略并清空旧查询缓存，无需重启服务。
+      </p>
     </div>
 
-    <el-form label-position="top">
-      <el-form-item label="Auto 策略最大使用渠道数">
-        <el-input-number v-model="form.autoMaxProviders" :min="1" :max="5" />
-      </el-form-item>
-      <el-form-item label="Parallel 策略最大并发渠道数">
-        <el-input-number v-model="form.parallelMaxProviders" :min="1" :max="5" />
-      </el-form-item>
-      <el-form-item label="单次搜索总超时 (ms)">
-        <el-input-number v-model="form.searchTimeoutMs" :min="1000" :max="120000" :step="1000" />
-      </el-form-item>
-      <el-button type="primary" :loading="saving" @click="save">保存配置</el-button>
-    </el-form>
+    <div v-if="loading" class="py-4 text-[13px]" style="color: var(--muted)">加载配置中...</div>
+
+    <form v-else class="flex flex-col gap-4" @submit.prevent="save">
+      <div>
+        <label class="mb-1.5 block text-[12.5px] font-medium" style="color: var(--ink-secondary)">
+          Auto 策略最大使用渠道数 (1–5)
+        </label>
+        <input v-model.number="form.autoMaxProviders" type="number" min="1" max="5" class="field num max-w-[200px]" />
+      </div>
+
+      <div>
+        <label class="mb-1.5 block text-[12.5px] font-medium" style="color: var(--ink-secondary)">
+          Parallel 策略最大并发渠道数 (1–5)
+        </label>
+        <input v-model.number="form.parallelMaxProviders" type="number" min="1" max="5" class="field num max-w-[200px]" />
+      </div>
+
+      <div>
+        <label class="mb-1.5 block text-[12.5px] font-medium" style="color: var(--ink-secondary)">
+          单次搜索总超时 (ms)
+        </label>
+        <input
+          v-model.number="form.searchTimeoutMs"
+          type="number"
+          min="1000"
+          max="120000"
+          step="1000"
+          class="field num max-w-[200px]"
+        />
+      </div>
+
+      <div class="pt-1">
+        <button type="submit" class="btn btn-primary" :disabled="saving">
+          {{ saving ? "保存中..." : "保存配置" }}
+        </button>
+      </div>
+    </form>
   </section>
 </template>
