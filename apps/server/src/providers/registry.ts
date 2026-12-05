@@ -5,36 +5,30 @@ import { BochaAdapter } from "./adapters/bocha.js";
 import { BraveAdapter } from "./adapters/brave.js";
 import { DuckDuckGoAdapter } from "./adapters/duckduckgo.js";
 import { ExaAdapter } from "./adapters/exa.js";
-import { FirecrawlAdapter } from "./adapters/firecrawl.js";
-import { JinaAdapter } from "./adapters/jina.js";
-import { KagiAdapter } from "./adapters/kagi.js";
 import { KeenableAdapter } from "./adapters/keenable.js";
+import { LinkupAdapter } from "./adapters/linkup.js";
 import { MetasoAdapter } from "./adapters/metaso.js";
 import { ParallelAdapter } from "./adapters/parallel.js";
-import { PerplexityAdapter } from "./adapters/perplexity.js";
-import { SerpApiAdapter } from "./adapters/serpapi.js";
+import { SearxngAdapter } from "./adapters/searxng.js";
 import { SerperAdapter } from "./adapters/serper.js";
 import { TavilyAdapter } from "./adapters/tavily.js";
 import { ZhipuAdapter } from "./adapters/zhipu.js";
 
 export function createDefaultAdapters(): readonly ProviderAdapter[] {
   return [
-    new TavilyAdapter(),
-    new ExaAdapter(),
-    new ParallelAdapter(),
-    new AnySearchAdapter(),
     new KeenableAdapter(),
+    new ParallelAdapter(),
+    new ExaAdapter(),
+    new TavilyAdapter(),
+    new LinkupAdapter(),
     new SerperAdapter(),
-    new DuckDuckGoAdapter(),
-    new JinaAdapter(),
-    new BochaAdapter(),
     new BraveAdapter(),
-    new FirecrawlAdapter(),
-    new PerplexityAdapter(),
-    new KagiAdapter(),
-    new SerpApiAdapter(),
+    new BochaAdapter(),
+    new ZhipuAdapter(),
     new MetasoAdapter(),
-    new ZhipuAdapter()
+    new SearxngAdapter(),
+    new AnySearchAdapter(),
+    new DuckDuckGoAdapter()
   ];
 }
 

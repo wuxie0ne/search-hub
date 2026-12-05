@@ -22,6 +22,9 @@ const tokens = ref<TokenItem[]>([]);
 const loading = ref(false);
 const createDialog = ref(false);
 const createdPlaintext = ref("");
+const copyingId = ref<string | null>(null);
+const plaintextDialogTitle = ref("Token 已生成");
+const plaintextDialogHint = ref("Token 已加密保存在服务端，后续也可在列表中再次复制：");
 
 const form = reactive({
   name: "",
@@ -55,8 +58,31 @@ async function createToken() {
   });
   form.name = "";
   createDialog.value = false;
+  plaintextDialogTitle.value = "Token 已生成";
+  plaintextDialogHint.value = "Token 已加密保存在服务端，后续也可在列表中再次复制：";
   createdPlaintext.value = res.token.plaintextToken;
   await load();
+}
+
+async function copyExistingToken(row: TokenItem) {
+  copyingId.value = row.id;
+  try {
+    const res = await request<{ id: string; plaintextToken: string }>(
+      `/api/admin/v1/tokens/${row.id}/secret`
+    );
+    try {
+      await copyText(res.plaintextToken);
+      ElMessage.success("Token 已复制到剪贴板");
+    } catch {
+      plaintextDialogTitle.value = "复制 API Token";
+      plaintextDialogHint.value = "当前环境无法直接写入剪贴板，请手动复制以下 Token：";
+      createdPlaintext.value = res.plaintextToken;
+    }
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "获取 Token 失败");
+  } finally {
+    copyingId.value = null;
+  }
 }
 
 async function toggleEnabled(row: TokenItem) {
@@ -87,7 +113,9 @@ onMounted(load);
     <div class="card-header" style="margin-bottom: 0">
       <div>
         <h2 class="card-title">Agent API Token</h2>
-        <p class="card-desc">用于 REST API 与 MCP Bearer 鉴权。明文仅在创建时展示一次，数据库仅保存 SHA-256 哈希。</p>
+        <p class="card-desc">
+          用于 REST API 与 MCP Bearer 鉴权。数据库使用 SHA-256 哈希校验并通过 AES-256-GCM 加密保存，支持随时在列表中再次复制。
+        </p>
       </div>
       <el-button type="primary" @click="createDialog = true">
         <AppIcon name="plus" :size="15" style="margin-right: 5px" />
@@ -122,8 +150,17 @@ onMounted(load);
           <el-switch :model-value="row.enabled" @change="toggleEnabled(row)" />
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="80" align="right">
+      <el-table-column label="操作" width="150" align="right">
         <template #default="{ row }">
+          <el-button
+            size="small"
+            type="primary"
+            text
+            :loading="copyingId === row.id"
+            @click="copyExistingToken(row)"
+          >
+            复制
+          </el-button>
           <el-button size="small" type="danger" text @click="remove(row)">删除</el-button>
         </template>
       </el-table-column>
@@ -158,13 +195,13 @@ onMounted(load);
 
   <el-dialog
     :model-value="Boolean(createdPlaintext)"
-    title="请立即保存此 Token"
+    :title="plaintextDialogTitle"
     width="500px"
     @close="createdPlaintext = ''"
   >
     <div class="stack-sm">
       <p class="muted" style="margin: 0; font-size: 13px">
-        出于安全考虑，关闭弹窗后系统将不再提供该 Token 的明文：
+        {{ plaintextDialogHint }}
       </p>
       <pre class="code-box">{{ createdPlaintext }}</pre>
       <el-button type="primary" @click="copySecret" style="margin-top: 6px">

@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS api_tokens (
   name TEXT NOT NULL,
   token_hash TEXT NOT NULL UNIQUE,
   token_prefix TEXT NOT NULL,
+  encrypted_token TEXT NOT NULL,
   scopes TEXT NOT NULL,
   allowed_providers TEXT NOT NULL DEFAULT '[]',
   rpm_limit INTEGER,
@@ -109,6 +110,15 @@ export function openDatabase(dbPath: string): { sqlite: Database.Database; db: A
   sqlite.pragma("foreign_keys = ON");
   sqlite.pragma("busy_timeout = 5000");
   sqlite.exec(DDL);
+  const tokenColumns = sqlite.pragma("table_info(api_tokens)") as Array<{
+    name: string;
+    notnull: number;
+  }>;
+  const encryptedCol = tokenColumns.find((col) => col.name === "encrypted_token");
+  if (!encryptedCol || encryptedCol.notnull !== 1) {
+    sqlite.exec("DROP TABLE api_tokens");
+    sqlite.exec(DDL);
+  }
   const db = drizzle(sqlite, { schema });
   return { sqlite, db };
 }

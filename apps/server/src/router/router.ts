@@ -47,6 +47,7 @@ export interface RouterResult {
   readonly deduplicatedCount: number;
   readonly cacheHit: boolean;
   readonly latencyMs: number;
+  readonly ignoredFilters?: readonly string[];
   readonly attempts: readonly AttemptRecord[];
 }
 
@@ -54,14 +55,22 @@ interface CachedRouterEntry extends RouterResult {
   readonly fetchedMaxResults: number;
 }
 
+export interface RouterErrorDetails {
+  readonly attempts?: readonly AttemptRecord[];
+  readonly skippedByFilters?: readonly { provider: string; missing: readonly string[] }[];
+  readonly hint?: string;
+}
+
 export class RouterError extends Error {
   readonly code: string;
   readonly status: number;
-  constructor(code: string, message: string, status = 400) {
+  readonly details?: RouterErrorDetails;
+  constructor(code: string, message: string, status = 400, details?: RouterErrorDetails) {
     super(message);
     this.name = "RouterError";
     this.code = code;
     this.status = status;
+    if (details !== undefined) this.details = details;
   }
 }
 
@@ -122,6 +131,10 @@ function adaptInputForRoute(
     const { region: _reg, ...rest } = adapted;
     adapted = rest;
   }
+  if (adapted.freshness && !meta.supportedFilters.freshness) {
+    const { freshness: _fresh, ...rest } = adapted;
+    adapted = rest;
+  }
   return adapted;
 }
 
@@ -141,7 +154,8 @@ function buildCacheKey(input: SearchRequest, allowedProviders?: readonly string[
           freshness: input.freshness ?? null,
           includeDomains: [...input.includeDomains].sort(),
           excludeDomains: [...input.excludeDomains].sort(),
-          includeContent: input.includeContent
+          includeContent: input.includeContent,
+          strictFilters: input.strictFilters
         })
       )
       .digest("hex")
@@ -215,7 +229,12 @@ export class SearchRouter {
     }
 
     const inlineOps = parseInlineQueryOperators(input.query);
-    const candidates = this.#selectRoutes(input, options.allowedProviders);
+    const {
+      routes: candidates,
+      fallbackWithoutFreshness,
+      skippedByFilters,
+      relaxedFilters
+    } = this.#selectRoutes(input, options.allowedProviders);
     const timeoutSignal = AbortSignal.timeout(this.#searchTimeoutMs);
     const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
 
@@ -285,9 +304,7 @@ export class SearchRouter {
         const isTimeout =
           failure?.code === "timeout" ||
           (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"));
-        if (!failure || failure.code === "upstream_unavailable" || isTimeout) {
-          this.#circuit.recordFailure(route.metadata.id);
-        }
+        this.#recordRouteFailure(route, failure, isTimeout);
         attempts.push({
           provider: route.metadata.id,
           status: isTimeout ? "timeout" : "failure",
@@ -384,9 +401,7 @@ export class SearchRouter {
           const isTimeout =
             failure?.code === "timeout" ||
             (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"));
-          if (!failure || failure.code === "upstream_unavailable" || isTimeout) {
-            this.#circuit.recordFailure(route.metadata.id);
-          }
+          this.#recordRouteFailure(route, failure, isTimeout);
           attempts.push({
             provider: route.metadata.id,
             status: isTimeout ? "timeout" : "failure",
@@ -446,9 +461,56 @@ export class SearchRouter {
       }
     }
 
-    const allFailed =
+    const isAllFailed = () =>
       attempts.length > 0 &&
       attempts.every((a) => a.status === "failure" || a.status === "timeout" || a.status === "skipped");
+
+    let allFailed = isAllFailed();
+
+    if (
+      allFailed &&
+      !input.strictFilters &&
+      input.strategy !== "single" &&
+      fallbackWithoutFreshness.length > 0
+    ) {
+      const batchSize =
+        input.strategy === "parallel" ? this.#parallelMaxProviders : this.#autoMaxProviders;
+      const primaryFallback = fallbackWithoutFreshness.slice(0, batchSize);
+      const lists = await Promise.all(
+        primaryFallback.map(async (route) => ({
+          weight: route.weight,
+          items: await runOne(route)
+        }))
+      );
+      for (const l of lists) if (l.items.length > 0) weightedLists.push(l);
+      if (countCollected() < input.minResults && fallbackWithoutFreshness.length > batchSize) {
+        for (const route of fallbackWithoutFreshness.slice(batchSize)) {
+          if (options.signal?.aborted || timeoutSignal.aborted) break;
+          const list = await runOne(route);
+          if (list.length > 0) {
+            weightedLists.push({ items: list, weight: route.weight });
+            if (countCollected() >= input.minResults) break;
+          }
+        }
+      }
+      allFailed = isAllFailed();
+      if (!allFailed) {
+        if (input.freshness && !relaxedFilters.includes("freshness")) {
+          relaxedFilters.push("freshness");
+        }
+        if (
+          input.intent === "news" &&
+          !relaxedFilters.includes("intent:news") &&
+          fallbackWithoutFreshness.some(
+            (r) =>
+              providersUsed.includes(r.metadata.id) &&
+              !supportsIntent(r.metadata, input, false)
+          )
+        ) {
+          relaxedFilters.push("intent:news");
+        }
+      }
+    }
 
     if (weightedLists.length === 0 && !allFailed && inlineOps.hasBooleanOrQuotes) {
       const relaxed = relaxBooleanQuery(input.query);
@@ -462,12 +524,30 @@ export class SearchRouter {
     }
 
     if (allFailed) {
-      throw new RouterError("all_providers_failed", "All eligible search providers failed", 503);
+      throw new RouterError("all_providers_failed", "All eligible search providers failed", 503, {
+        attempts,
+        ...(skippedByFilters.length > 0 ? { skippedByFilters } : {}),
+        hint: "All attempted search providers failed. Inspect attempts, relax filters, or use fetch_url/fetch_many on known authoritative pages."
+      });
     }
+
+    const ignoredSet = new Set(relaxedFilters);
+    if (providersUsed.length > 0) {
+      const usedRoutes = [...candidates, ...fallbackWithoutFreshness].filter((r) =>
+        providersUsed.includes(r.metadata.id)
+      );
+      if (input.language && !usedRoutes.some((r) => r.metadata.supportedFilters.language)) {
+        ignoredSet.add("language");
+      }
+      if (input.region && !usedRoutes.some((r) => r.metadata.supportedFilters.region)) {
+        ignoredSet.add("region");
+      }
+    }
+    const ignoredFilters = [...ignoredSet];
 
     const effectiveIncludeCount = input.includeDomains.length + inlineOps.includeDomains.length;
     const { results, deduplicatedCount } = reciprocalRankFusion(weightedLists, {
-      ...(input.freshness ? { freshness: input.freshness } : {}),
+      ...(input.freshness && !ignoredSet.has("freshness") ? { freshness: input.freshness } : {}),
       ...(effectiveIncludeCount === 1 ? {} : { maxPerDomain: 2 })
     });
     const finalResults = results.slice(0, input.maxResults);
@@ -478,6 +558,7 @@ export class SearchRouter {
       deduplicatedCount,
       cacheHit: false,
       latencyMs,
+      ...(ignoredFilters.length > 0 ? { ignoredFilters } : {}),
       attempts
     };
 
@@ -499,7 +580,15 @@ export class SearchRouter {
     return outcome;
   }
 
-  #selectRoutes(input: SearchRequest, allowedProviders?: readonly string[]): ProviderRoute[] {
+  #selectRoutes(
+    input: SearchRequest,
+    allowedProviders?: readonly string[]
+  ): {
+    routes: ProviderRoute[];
+    fallbackWithoutFreshness: ProviderRoute[];
+    skippedByFilters: Array<{ provider: string; missing: string[] }>;
+    relaxedFilters: string[];
+  } {
     let pool = this.#routes.filter((r) => r.enabled);
     if (allowedProviders && allowedProviders.length > 0) {
       const allowed = new Set(allowedProviders);
@@ -510,42 +599,130 @@ export class SearchRouter {
       pool = pool.filter((r) => requested.has(r.metadata.id));
     }
     if (pool.length === 0) {
-      throw new RouterError("no_enabled_providers", "No enabled providers match this request", 400);
+      throw new RouterError("no_enabled_providers", "No enabled providers match this request", 400, {
+        hint: "No enabled providers matched. Check get_provider_status or enable providers."
+      });
     }
 
     if (input.strategy === "single" && input.providers.length !== 1) {
       throw new RouterError("invalid_strategy", "strategy=single requires exactly one provider", 400);
     }
 
-    const strict = input.strategy === "single";
-    const intentMatched = pool.filter((r) => supportsIntent(r.metadata, input, strict));
+    const strict = input.strategy === "single" || input.strictFilters;
+    const relaxedFilters: string[] = [];
+    let intentMatched = pool.filter((r) => supportsIntent(r.metadata, input, strict));
+    if (intentMatched.length === 0 && !strict && input.intent === "news") {
+      const generalFallback = pool.filter((r) => r.metadata.capabilities.includes("web_search"));
+      if (generalFallback.length > 0) {
+        intentMatched = generalFallback;
+        relaxedFilters.push("intent:news");
+      }
+    }
     if (intentMatched.length === 0) {
       throw new RouterError(
         "unsupported_intent",
         `No enabled provider supports intent=${input.intent}`,
-        400
+        400,
+        {
+          hint: "Check get_capabilities or retry with intent=general."
+        }
       );
     }
 
-    const filterMatched = intentMatched.filter((r) => {
-      if (missingHardFilters(r.metadata, input).length > 0) return false;
-      if (strict && missingSoftFilters(r.metadata, input).length > 0) return false;
+    const skippedByFilters: Array<{ provider: string; missing: string[] }> = [];
+    for (const r of pool) {
+      if (!intentMatched.includes(r)) {
+        skippedByFilters.push({
+          provider: r.metadata.id,
+          missing: [`intent:${input.intent}`, ...missingHardFilters(r.metadata, input)]
+        });
+      }
+    }
+    const freshnessOnlyRoutes: ProviderRoute[] = [];
+    let filterMatched = intentMatched.filter((r) => {
+      const hardMissing = missingHardFilters(r.metadata, input);
+      if (hardMissing.length > 0) {
+        skippedByFilters.push({ provider: r.metadata.id, missing: hardMissing });
+        if (hardMissing.length === 1 && hardMissing[0] === "freshness") {
+          freshnessOnlyRoutes.push(r);
+        }
+        return false;
+      }
+      if (strict && missingSoftFilters(r.metadata, input).length > 0) {
+        skippedByFilters.push({
+          provider: r.metadata.id,
+          missing: missingSoftFilters(r.metadata, input)
+        });
+        return false;
+      }
       return true;
     });
-    if (filterMatched.length === 0) {
-      throw new RouterError(
-        "unsupported_filters",
-        "No enabled provider supports all requested filters",
-        400
+
+    const sortRoutes = (list: readonly ProviderRoute[]) =>
+      [...list].sort(
+        (a, b) =>
+          intentAffinityScore(a.metadata, input) - intentAffinityScore(b.metadata, input) ||
+          softFilterPenalty(a.metadata, input) - softFilterPenalty(b.metadata, input) ||
+          a.priority - b.priority ||
+          b.weight - a.weight
       );
+
+    let fallbackWithoutFreshness: ProviderRoute[] = [];
+    if (filterMatched.length === 0) {
+      if (!strict && freshnessOnlyRoutes.length > 0) {
+        filterMatched = freshnessOnlyRoutes;
+        relaxedFilters.push("freshness");
+      } else {
+        throw new RouterError(
+          "unsupported_filters",
+          "No enabled provider supports all requested filters",
+          400,
+          {
+            skippedByFilters,
+            hint: "Relax filters (e.g., freshness/includeDomains) or omit strictFilters so compatible providers can run."
+          }
+        );
+      }
+    } else if (!strict) {
+      const intentRelaxedPool =
+        input.intent === "news"
+          ? pool.filter(
+              (r) =>
+                !intentMatched.includes(r) &&
+                r.metadata.capabilities.includes("web_search") &&
+                missingHardFilters(r.metadata, { ...input, freshness: undefined }).length === 0
+            )
+          : [];
+      const combinedFallback = [...freshnessOnlyRoutes, ...intentRelaxedPool];
+      if (combinedFallback.length > 0) {
+        fallbackWithoutFreshness = sortRoutes(combinedFallback);
+      }
     }
 
-    return [...filterMatched].sort(
-      (a, b) =>
-        intentAffinityScore(a.metadata, input) - intentAffinityScore(b.metadata, input) ||
-        softFilterPenalty(a.metadata, input) - softFilterPenalty(b.metadata, input) ||
-        a.priority - b.priority ||
-        b.weight - a.weight
-    );
+    return {
+      routes: sortRoutes(filterMatched),
+      fallbackWithoutFreshness,
+      skippedByFilters,
+      relaxedFilters
+    };
+  }
+
+  #recordRouteFailure(
+    route: ProviderRoute,
+    failure: ProviderError["failure"] | undefined,
+    isTimeout: boolean
+  ): void {
+    const id = route.metadata.id;
+    if (!failure || failure.code === "upstream_unavailable" || isTimeout) {
+      this.#circuit.recordFailure(id);
+      return;
+    }
+    if (route.metadata.credentialMode === "optional") {
+      if (failure.code === "quota_exhausted") {
+        this.#circuit.trip(id, 5 * 60_000);
+      } else if (failure.code === "rate_limited") {
+        this.#circuit.recordFailure(id);
+      }
+    }
   }
 }

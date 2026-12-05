@@ -88,23 +88,50 @@ export function isBlockedIpAddress(address: string): boolean {
   return true;
 }
 
+export type FetchErrorCode =
+  | "invalid_url"
+  | "ssrf_blocked"
+  | "dns_error"
+  | "tls_error"
+  | "timeout"
+  | "http_error"
+  | "response_too_large"
+  | "too_many_redirects"
+  | "network_error";
+
+export class FetchError extends Error {
+  readonly code: FetchErrorCode;
+  readonly httpStatus?: number;
+  constructor(code: FetchErrorCode, message: string, httpStatus?: number) {
+    super(message);
+    this.name = "FetchError";
+    this.code = code;
+    if (httpStatus !== undefined) this.httpStatus = httpStatus;
+  }
+}
+
 export function validatePublicUrl(input: string | URL): URL {
-  const url = typeof input === "string" ? new URL(input) : new URL(input.toString());
+  let url: URL;
+  try {
+    url = typeof input === "string" ? new URL(input) : new URL(input.toString());
+  } catch {
+    throw new FetchError("invalid_url", "Invalid URL");
+  }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error("Only http and https URLs are allowed");
+    throw new FetchError("invalid_url", "Only http and https URLs are allowed");
   }
   if (url.username || url.password) {
-    throw new Error("URLs with embedded credentials are not allowed");
+    throw new FetchError("ssrf_blocked", "URLs with embedded credentials are not allowed");
   }
   if (!ALLOWED_PORTS.has(url.port)) {
-    throw new Error("Only standard HTTP/HTTPS ports (80, 443) are allowed");
+    throw new FetchError("ssrf_blocked", "Only standard HTTP/HTTPS ports (80, 443) are allowed");
   }
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (!host || BLOCKED_HOSTS.has(host) || host.endsWith(".local") || host.endsWith(".internal")) {
-    throw new Error("Blocked target hostname");
+    throw new FetchError("ssrf_blocked", "Blocked target hostname");
   }
   if (isIP(host) && isBlockedIpAddress(host)) {
-    throw new Error("Blocked private or reserved IP address");
+    throw new FetchError("ssrf_blocked", "Blocked private or reserved IP address");
   }
   return url;
 }
@@ -113,13 +140,53 @@ async function resolvePublicIp(hostname: string): Promise<{ address: string; fam
   const bare = hostname.replace(/^\[|\]$/g, "");
   const ipVer = isIP(bare);
   if (ipVer === 4 || ipVer === 6) {
-    if (isBlockedIpAddress(bare)) throw new Error("Blocked private or reserved IP address");
+    if (isBlockedIpAddress(bare)) {
+      throw new FetchError("ssrf_blocked", "Blocked private or reserved IP address");
+    }
     return { address: bare, family: ipVer };
   }
-  const records = await dnsLookup(bare, { all: true, verbatim: true });
+  let records: Array<{ address: string; family: number }>;
+  try {
+    records = await dnsLookup(bare, { all: true, verbatim: true });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : "DNS lookup failed";
+    throw new FetchError("dns_error", `DNS resolution failed for ${bare}: ${msg}`);
+  }
   const safe = records.find((r) => !isBlockedIpAddress(r.address));
-  if (!safe) throw new Error("Target host resolved to a blocked IP address");
+  if (!safe) throw new FetchError("ssrf_blocked", "Target host resolved to a blocked IP address");
   return { address: safe.address, family: safe.family === 6 ? 6 : 4 };
+}
+
+function classifyHttpError(
+  error: unknown,
+  timeoutSignal: AbortSignal,
+  timeoutMs: number
+): FetchError {
+  if (error instanceof FetchError) return error;
+  if (timeoutSignal.aborted) {
+    return new FetchError("timeout", `Request timed out after ${timeoutMs}ms`);
+  }
+  const errObj = error as { code?: string; name?: string; message?: string } | undefined;
+  const code = errObj?.code ?? "";
+  const msg = errObj?.message ?? (error instanceof Error ? error.message : "Network request failed");
+  if (errObj?.name === "TimeoutError" || code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT") {
+    return new FetchError("timeout", `Request timed out after ${timeoutMs}ms`);
+  }
+  if (errObj?.name === "AbortError") {
+    return new FetchError("timeout", msg || "Request aborted");
+  }
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN" || code === "ENODATA") {
+    return new FetchError("dns_error", `DNS error (${code}): ${msg}`);
+  }
+  if (
+    code.startsWith("ERR_TLS") ||
+    code.includes("CERT") ||
+    code === "DEPTH_ZERO_SELF_SIGNED_CERT" ||
+    code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE"
+  ) {
+    return new FetchError("tls_error", `TLS error (${code}): ${msg}`);
+  }
+  return new FetchError("network_error", code ? `${code}: ${msg}` : msg);
 }
 
 export interface HttpResult {
@@ -141,91 +208,95 @@ export async function requestPublicHttp(options: {
   let current = validatePublicUrl(options.url);
   const maxBytes = options.maxBytes ?? 8 * 1024 * 1024;
   const timeoutMs = options.timeoutMs ?? 10_000;
-  const signal = options.signal
-    ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)])
-    : AbortSignal.timeout(timeoutMs);
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
 
-  for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-    const resolved = await resolvePublicIp(current.hostname);
-    const lookup: LookupFunction = (_host, opts, cb) => {
-      if (opts && typeof opts === "object" && opts.all) {
-        (cb as unknown as (err: null, addresses: Array<{ address: string; family: number }>) => void)(
-          null,
-          [{ address: resolved.address, family: resolved.family }]
+  try {
+    for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
+      const resolved = await resolvePublicIp(current.hostname);
+      const lookup: LookupFunction = (_host, opts, cb) => {
+        if (opts && typeof opts === "object" && opts.all) {
+          (
+            cb as unknown as (err: null, addresses: Array<{ address: string; family: number }>) => void
+          )(null, [{ address: resolved.address, family: resolved.family }]);
+          return;
+        }
+        cb(null, resolved.address, resolved.family);
+      };
+      const isHttps = current.protocol === "https:";
+      const res = await new Promise<IncomingMessage>((resolve, reject) => {
+        const req = (isHttps ? httpsRequest : httpRequest)(
+          current,
+          {
+            method: options.method ?? "GET",
+            headers: options.headers,
+            lookup,
+            signal
+          },
+          resolve
         );
-        return;
-      }
-      cb(null, resolved.address, resolved.family);
-    };
-    const isHttps = current.protocol === "https:";
-    const res = await new Promise<IncomingMessage>((resolve, reject) => {
-      const req = (isHttps ? httpsRequest : httpRequest)(
-        current,
-        {
-          method: options.method ?? "GET",
-          headers: options.headers,
-          lookup,
-          signal
-        },
-        resolve
-      );
-      req.on("error", reject);
-      if (options.body) req.write(options.body);
-      req.end();
-    });
+        req.on("error", reject);
+        if (options.body) req.write(options.body);
+        req.end();
+      });
 
-    if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-      res.resume();
-      if (redirects === MAX_REDIRECTS) throw new Error("Too many redirects");
-      current = validatePublicUrl(new URL(res.headers.location, current));
-      continue;
-    }
+      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        if (redirects === MAX_REDIRECTS) {
+          throw new FetchError("too_many_redirects", "Too many redirects");
+        }
+        current = validatePublicUrl(new URL(res.headers.location, current));
+        continue;
+      }
 
-    const chunks: Buffer[] = [];
-    let total = 0;
-    for await (const chunk of res) {
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      total += buf.length;
-      if (total > maxBytes) {
-        res.destroy();
-        throw new Error(`Response exceeded ${maxBytes} bytes limit`);
+      const chunks: Buffer[] = [];
+      let total = 0;
+      for await (const chunk of res) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        total += buf.length;
+        if (total > maxBytes) {
+          res.destroy();
+          throw new FetchError("response_too_large", `Response exceeded ${maxBytes} bytes limit`);
+        }
+        chunks.push(buf);
       }
-      chunks.push(buf);
-    }
-    const rawBody = Buffer.concat(chunks);
-    const encoding = String(res.headers["content-encoding"] ?? "")
-      .toLowerCase()
-      .split(",")[0]
-      ?.trim();
-    let body = rawBody;
-    if (encoding === "gzip" || encoding === "x-gzip") {
-      try {
-        body = gunzipSync(rawBody, { maxOutputLength: maxBytes });
-      } catch {
-        body = rawBody;
+      const rawBody = Buffer.concat(chunks);
+      const encoding = String(res.headers["content-encoding"] ?? "")
+        .toLowerCase()
+        .split(",")[0]
+        ?.trim();
+      let body = rawBody;
+      if (encoding === "gzip" || encoding === "x-gzip") {
+        try {
+          body = gunzipSync(rawBody, { maxOutputLength: maxBytes });
+        } catch {
+          body = rawBody;
+        }
+      } else if (encoding === "deflate") {
+        try {
+          body = inflateSync(rawBody, { maxOutputLength: maxBytes });
+        } catch {
+          body = rawBody;
+        }
+      } else if (encoding === "br") {
+        try {
+          body = brotliDecompressSync(rawBody, { maxOutputLength: maxBytes });
+        } catch {
+          body = rawBody;
+        }
       }
-    } else if (encoding === "deflate") {
-      try {
-        body = inflateSync(rawBody, { maxOutputLength: maxBytes });
-      } catch {
-        body = rawBody;
-      }
-    } else if (encoding === "br") {
-      try {
-        body = brotliDecompressSync(rawBody, { maxOutputLength: maxBytes });
-      } catch {
-        body = rawBody;
-      }
-    }
 
-    return {
-      status: res.statusCode ?? 500,
-      url: current.toString(),
-      headers: res.headers,
-      body
-    };
+      return {
+        status: res.statusCode ?? 500,
+        url: current.toString(),
+        headers: res.headers,
+        body
+      };
+    }
+    throw new FetchError("too_many_redirects", "Too many redirects");
+  } catch (error) {
+    throw classifyHttpError(error, timeoutSignal, timeoutMs);
   }
-  throw new Error("Too many redirects");
 }
 
 const GITHUB_RAW_TEXT_EXT = /\.(?:md|mdx|txt|ts|tsx|js|jsx|mjs|cjs|py|go|rs|json|ya?ml|toml|sql|sh|css|html|xml)$/i;
@@ -260,15 +331,60 @@ function cleanGithubMarkdown(raw: string): string {
     .trim();
 }
 
-export function htmlToCleanMarkdown(rawHtml: string, url: string): { title?: string; markdown: string } {
+function extractJsonLdPublishedAt($: ReturnType<typeof load>): string | undefined {
+  let found: string | undefined;
+  $('script[type="application/ld+json"]').each((_, el) => {
+    if (found) return;
+    const raw = $(el).text().trim();
+    if (!raw) return;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      const queue: unknown[] = Array.isArray(parsed) ? [...parsed] : [parsed];
+      while (queue.length > 0) {
+        const node = queue.shift();
+        if (!node || typeof node !== "object") continue;
+        const obj = node as Record<string, unknown>;
+        if (typeof obj.datePublished === "string" && obj.datePublished.trim()) {
+          found = obj.datePublished.trim();
+          return;
+        }
+        if (Array.isArray(obj["@graph"])) {
+          queue.push(...obj["@graph"]);
+        }
+      }
+    } catch {
+      // Ignore malformed JSON-LD blocks
+    }
+  });
+  return found;
+}
+
+export function htmlToCleanMarkdown(
+  rawHtml: string,
+  url: string
+): { title?: string; publishedAt?: string; markdown: string } {
   const $raw = load(rawHtml);
   const rawTitleFallback =
     $raw("title").first().text().trim() ||
     $raw('meta[property="og:title"]').attr("content")?.trim() ||
+    $raw('meta[name="twitter:title"]').attr("content")?.trim() ||
+    $raw('meta[name="title"]').attr("content")?.trim() ||
     $raw("h1").first().text().trim() ||
     undefined;
 
+  const metaPublishedFallback =
+    $raw('meta[property="article:published_time"]').attr("content")?.trim() ||
+    $raw('meta[property="og:published_time"]').attr("content")?.trim() ||
+    $raw('meta[name="pubdate"]').attr("content")?.trim() ||
+    $raw('meta[name="publishdate"]').attr("content")?.trim() ||
+    $raw('meta[name="date"]').attr("content")?.trim() ||
+    $raw('meta[itemprop="datePublished"]').attr("content")?.trim() ||
+    $raw("time[datetime]").first().attr("datetime")?.trim() ||
+    extractJsonLdPublishedAt($raw) ||
+    undefined;
+
   let extractedTitle: string | undefined;
+  let extractedPublishedAt: string | undefined;
   let contentHtml = rawHtml;
   try {
     const { document } = parseHTML(rawHtml);
@@ -277,6 +393,7 @@ export function htmlToCleanMarkdown(rawHtml: string, url: string): { title?: str
     if (article?.content) {
       contentHtml = article.content;
       if (article.title?.trim()) extractedTitle = article.title.trim();
+      if (article.publishedTime?.trim()) extractedPublishedAt = article.publishedTime.trim();
     }
   } catch {
     // Fall back to direct Cheerio sanitization when Readability cannot parse
@@ -289,6 +406,10 @@ export function htmlToCleanMarkdown(rawHtml: string, url: string): { title?: str
       $("h1").first().text().trim() ||
       rawTitleFallback;
   }
+  const publishedAt =
+    extractedPublishedAt ||
+    $("time[datetime]").first().attr("datetime")?.trim() ||
+    metaPublishedFallback;
   $(
     "script, style, noscript, iframe, svg, nav, footer, header, aside, .ads, .cookie-banner, .linenos, .linenodiv, td.linenos, [role='navigation'], [role='banner'], [role='contentinfo'], img[src^='data:image/'], img[src*='#gh-dark-mode-only'], img[src*='#gh-light-mode-only']"
   ).remove();
@@ -317,7 +438,7 @@ export function htmlToCleanMarkdown(rawHtml: string, url: string): { title?: str
     if (!attribs) return;
     for (const attr of Object.keys(attribs)) {
       if (attr === "class" && attribs[attr]?.includes("language-")) continue;
-      if (attr === "href" || attr === "src") continue;
+      if (attr === "href" || attr === "src" || attr === "alt") continue;
       $(el).removeAttr(attr);
     }
   });
@@ -329,6 +450,10 @@ export function htmlToCleanMarkdown(rawHtml: string, url: string): { title?: str
     emDelimiter: "_"
   });
   turndown.use(gfm);
+  turndown.addRule("noNamelessImages", {
+    filter: (node) => node.nodeName === "IMG" && !node.getAttribute("alt")?.trim(),
+    replacement: () => ""
+  });
   turndown.addRule("noEmptyLinks", {
     filter: (node) => node.nodeName === "A" && !node.getAttribute("href"),
     replacement: (content) => content
@@ -356,6 +481,7 @@ export function htmlToCleanMarkdown(rawHtml: string, url: string): { title?: str
 
   return {
     ...(extractedTitle ? { title: extractedTitle } : {}),
+    ...(publishedAt ? { publishedAt } : {}),
     markdown
   };
 }
@@ -370,8 +496,15 @@ const DEFAULT_FETCH_HEADERS: Record<string, string> = {
 
 export async function fetchPublicText(
   url: string,
-  options: { maxCharacters: number; timeoutMs: number; signal?: AbortSignal }
-): Promise<{ url: string; title?: string; content: string; truncated: boolean; fetchedAt: string }> {
+  options: { maxCharacters?: number; timeoutMs: number; signal?: AbortSignal }
+): Promise<{
+  url: string;
+  title?: string;
+  publishedAt?: string;
+  content: string;
+  truncated: boolean;
+  fetchedAt: string;
+}> {
   const rawGithubUrl = toGithubRawUrl(url);
   if (rawGithubUrl) {
     try {
@@ -389,11 +522,12 @@ export async function fetchPublicText(
         const parsedOrig = new URL(url);
         const parts = parsedOrig.pathname.split("/").filter(Boolean);
         const repoTitle = parts.length >= 5 ? `${parts[1]}/${parts.slice(4).join("/")}` : undefined;
-        const truncated = rawText.length > options.maxCharacters;
+        const limit = options.maxCharacters;
+        const truncated = limit !== undefined ? rawText.length > limit : false;
         return {
           url: rawRes.url,
           ...(repoTitle ? { title: repoTitle } : {}),
-          content: rawText.slice(0, options.maxCharacters),
+          content: limit !== undefined ? rawText.slice(0, limit) : rawText,
           truncated,
           fetchedAt: new Date().toISOString()
         };
@@ -412,22 +546,26 @@ export async function fetchPublicText(
     ...(options.signal ? { signal: options.signal } : {})
   });
   if (res.status < 200 || res.status >= 300) {
-    throw new Error(`Upstream returned HTTP ${res.status}`);
+    throw new FetchError("http_error", `Upstream returned HTTP ${res.status}`, res.status);
   }
   const contentType = String(res.headers["content-type"] ?? "").toLowerCase();
   const raw = res.body.toString("utf8");
   let title: string | undefined;
+  let publishedAt: string | undefined;
   let text = raw;
   if (contentType.includes("html") || /^\s*<!doctype html|^\s*<html/i.test(raw)) {
     const converted = htmlToCleanMarkdown(raw, res.url);
     title = converted.title;
+    publishedAt = converted.publishedAt;
     text = converted.markdown;
   }
-  const truncated = text.length > options.maxCharacters;
+  const limit = options.maxCharacters;
+  const truncated = limit !== undefined ? text.length > limit : false;
   return {
     url: res.url,
     ...(title ? { title } : {}),
-    content: text.slice(0, options.maxCharacters),
+    ...(publishedAt ? { publishedAt } : {}),
+    content: limit !== undefined ? text.slice(0, limit) : text,
     truncated,
     fetchedAt: new Date().toISOString()
   };

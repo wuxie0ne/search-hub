@@ -1,6 +1,6 @@
 # SearchHub — Maintainer & Agent Guide
 
-SearchHub is a self-hosted AI search gateway and MCP server (`apps/server` + `apps/web`). It unifies 16 search providers behind a single REST + MCP interface with a Key Pool, hedged/fallback routing, RRF fusion, SSRF-safe Markdown page fetching, and a Vue 3 operations console.
+SearchHub is a self-hosted AI search gateway and MCP server (`apps/server` + `apps/web`). It unifies 13 search providers behind a single REST + MCP interface with a Key Pool, hedged/fallback routing, RRF fusion, SSRF-safe Markdown page fetching, and a Vue 3 operations console.
 
 ## Design Philosophy (Lessons from v0.1 Refactor)
 
@@ -48,7 +48,7 @@ scripts/       extract-benchmark-cases.ts (harvest multi-search cases from DB/ha
 - **Consistent `camelCase` contracts**: All REST payloads, MCP schemas, and Web UI types use `camelCase`. Never mix `snake_case` in fallback branches.
 - **Real diagnostics in tests/checks**: Credential and anonymous test endpoints must measure real `latencyMs` and reuse `KeyPoolService` error classification (`401` invalid, `402` exhausted, `429`/`403` cooldown, `5xx`/timeout circuit only).
 - **Rate-limit windows**: Monthly token limits use `30 * 86_400_000` ms (not 365 days).
-- **Token security**: Store only SHA-256 hashes of API tokens (`api_tokens`); display plaintext once on creation. Never log or return decrypted provider secrets.
+- **Token security**: Store SHA-256 hashes (for auth lookup) and AES-256-GCM encrypted copies (`SecretBox`, for on-demand admin re-copying via `GET /api/admin/v1/tokens/:id/secret` with `Cache-Control: no-store`) of API tokens (`api_tokens`). Never log or return decrypted provider secrets.
 - **Node 24 SSRF `lookup` quirk**: `net.connect` passes `{ all: true }` to custom `lookup`; `security/ssrf.ts` must return `[{ address, family }]` when `opts.all` is truthy.
 - **MCP `stdio` hygiene**: Log strictly to `stderr` in `apps/server/src/stdio.ts` so `stdout` stays pure JSON-RPC.
 - **Vue TypeScript (`vue-tsc`)**: Avoid complex inline template-literal attributes alongside `reactive()` `v-model` bindings; prefer `computed()` labels and `ref()` form objects where needed.

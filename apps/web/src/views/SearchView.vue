@@ -132,22 +132,19 @@ async function runSearch() {
             size="small"
             style="width: 220px"
           >
-            <el-option label="Tavily" value="tavily" />
-            <el-option label="Exa" value="exa" />
-            <el-option label="Parallel" value="parallel" />
-            <el-option label="AnySearch" value="anysearch" />
             <el-option label="Keenable" value="keenable" />
+            <el-option label="Parallel" value="parallel" />
+            <el-option label="Exa" value="exa" />
+            <el-option label="Tavily" value="tavily" />
+            <el-option label="Linkup" value="linkup" />
             <el-option label="Serper" value="serper" />
-            <el-option label="DuckDuckGo" value="duckduckgo" />
-            <el-option label="Jina" value="jina" />
-            <el-option label="Bocha" value="bocha" />
             <el-option label="Brave" value="brave" />
-            <el-option label="Firecrawl" value="firecrawl" />
-            <el-option label="Perplexity" value="perplexity" />
-            <el-option label="Kagi" value="kagi" />
-            <el-option label="SerpApi" value="serpapi" />
-            <el-option label="Metaso" value="metaso" />
+            <el-option label="Bocha" value="bocha" />
             <el-option label="Zhipu" value="zhipu" />
+            <el-option label="Metaso" value="metaso" />
+            <el-option label="SearXNG" value="searxng" />
+            <el-option label="AnySearch" value="anysearch" />
+            <el-option label="DuckDuckGo" value="duckduckgo" />
           </el-select>
         </div>
 

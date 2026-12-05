@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import Database from "better-sqlite3";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { serve, type ServerType } from "@hono/node-server";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -5,6 +9,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createContainer, type AppContainer } from "../app/container.js";
 import type { AppConfig } from "../config.js";
+import { openDatabase } from "../db/index.js";
 import { createApp } from "../http/app.js";
 import { createLogger } from "../logger.js";
 import { createMcpServer } from "../mcp/server.js";
@@ -59,14 +64,16 @@ describe("HTTP API integration", () => {
     const cookie = loginRes.headers.get("set-cookie")?.split(";")[0]!;
     expect(cookie).toContain("searchhub_session=");
 
-    // List 16 providers
+    // List 13 curated providers
     const provRes = await app.request("/api/admin/v1/providers", { headers: { Cookie: cookie } });
     expect(provRes.status).toBe(200);
     const provJson = (await provRes.json()) as { providers: Array<{ id: string }> };
-    expect(provJson.providers).toHaveLength(16);
+    expect(provJson.providers).toHaveLength(13);
     expect(provJson.providers.map((p) => p.id)).toContain("tavily");
     expect(provJson.providers.map((p) => p.id)).toContain("duckduckgo");
     expect(provJson.providers.map((p) => p.id)).toContain("brave");
+    expect(provJson.providers.map((p) => p.id)).toContain("linkup");
+    expect(provJson.providers.map((p) => p.id)).toContain("searxng");
 
     // Add credential & enable tavily
     const credRes = await app.request("/api/admin/v1/providers/tavily/credentials", {
@@ -310,6 +317,224 @@ describe("HTTP API integration", () => {
       if (server) {
         await new Promise<void>((resolve) => server!.close(() => resolve()));
       }
+    }
+  });
+
+  it("supports re-copying generated API tokens without leaking plaintext in list responses", async () => {
+    const loginRes = await app.request("/api/admin/v1/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "StrongPassword123!" })
+    });
+    expect(loginRes.status).toBe(200);
+    const cookie = loginRes.headers.get("set-cookie")?.split(";")[0]!;
+
+    const createRes = await app.request("/api/admin/v1/tokens", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ name: "copyable-token", scopes: ["search:read"] })
+    });
+    expect(createRes.status).toBe(201);
+    const createJson = (await createRes.json()) as {
+      token: { id: string; plaintextToken: string };
+    };
+
+    const listRes = await app.request("/api/admin/v1/tokens", { headers: { Cookie: cookie } });
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as {
+      tokens: Array<Record<string, unknown> & { id: string }>;
+    };
+    const createdItem = listJson.tokens.find((t) => t.id === createJson.token.id);
+    expect(createdItem).toBeDefined();
+    expect(createdItem).not.toHaveProperty("plaintextToken");
+    expect(createdItem).not.toHaveProperty("encryptedToken");
+
+    const unauthSecret = await app.request(`/api/admin/v1/tokens/${createJson.token.id}/secret`);
+    expect(unauthSecret.status).toBe(401);
+
+    const secretRes = await app.request(`/api/admin/v1/tokens/${createJson.token.id}/secret`, {
+      headers: { Cookie: cookie }
+    });
+    expect(secretRes.status).toBe(200);
+    expect(secretRes.headers.get("cache-control")).toBe("no-store");
+    const secretJson = (await secretRes.json()) as { id: string; plaintextToken: string };
+    expect(secretJson).toEqual({
+      id: createJson.token.id,
+      plaintextToken: createJson.token.plaintextToken
+    });
+
+    const missingSecretRes = await app.request("/api/admin/v1/tokens/non-existent-id/secret", {
+      headers: { Cookie: cookie }
+    });
+    expect(missingSecretRes.status).toBe(404);
+  });
+
+  it("recreates legacy api_tokens table without encrypted_token NOT NULL and drops legacy rows", () => {
+    const dir = mkdtempSync(join(tmpdir(), "searchhub-migrate-"));
+    const dbPath = join(dir, "legacy.db");
+    try {
+      const legacy = new Database(dbPath);
+      legacy.exec(`
+        CREATE TABLE api_tokens (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          token_prefix TEXT NOT NULL,
+          scopes TEXT NOT NULL,
+          allowed_providers TEXT NOT NULL DEFAULT '[]',
+          rpm_limit INTEGER,
+          daily_limit INTEGER,
+          monthly_limit INTEGER,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          expires_at INTEGER,
+          last_used_at INTEGER,
+          created_at INTEGER NOT NULL
+        );
+        INSERT INTO api_tokens (id, name, token_hash, token_prefix, scopes, created_at)
+        VALUES ('legacy-1', 'old', 'hash-1', 'sh_live_old', '["search:read"]', 1700000000000);
+      `);
+      legacy.close();
+
+      const { sqlite } = openDatabase(dbPath);
+      try {
+        const cols = sqlite.pragma("table_info(api_tokens)") as Array<{
+          name: string;
+          notnull: number;
+        }>;
+        const encryptedCol = cols.find((c) => c.name === "encrypted_token");
+        expect(encryptedCol?.notnull).toBe(1);
+        const row = sqlite.prepare("SELECT COUNT(*) AS cnt FROM api_tokens").get() as {
+          cnt: number;
+        };
+        expect(row.cnt).toBe(0);
+      } finally {
+        sqlite.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("exposes structured MCP search errors, compact provider status, and structured fetch errors", async () => {
+    container.router.updateRoutes([
+      {
+        metadata: tavilyMetadata,
+        enabled: true,
+        priority: 100,
+        weight: 1,
+        timeoutMs: 5_000,
+        async execute() {
+          throw new Error("upstream 429");
+        }
+      }
+    ]);
+
+    const mcpServer = createMcpServer(container.searchService);
+    const mcpClient = new Client({ name: "diag-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([mcpServer.connect(serverTransport), mcpClient.connect(clientTransport)]);
+
+    try {
+      const failedSearch = await mcpClient.callTool({
+        name: "search_web",
+        arguments: { query: "diag failure" }
+      });
+      expect(failedSearch.isError).toBe(true);
+      const errData = failedSearch.structuredContent as Record<string, unknown>;
+      expect(errData.errorCode).toBe("all_providers_failed");
+      expect(Array.isArray(errData.attempts)).toBe(true);
+      expect((errData.attempts as Array<Record<string, unknown>>)[0]?.provider).toBe("tavily");
+      expect(errData.hint).toBeTruthy();
+
+      const statusRes = await mcpClient.callTool({
+        name: "get_provider_status",
+        arguments: {}
+      });
+      const statusData = statusRes.structuredContent as {
+        summary: { usable: string[]; unusable: Record<string, string> };
+        providers: Array<Record<string, unknown>>;
+      };
+      expect(statusData.summary).toBeDefined();
+      expect(Array.isArray(statusData.summary.usable)).toBe(true);
+      expect(statusData.providers[0]).not.toHaveProperty("metadata");
+      expect(statusData.providers[0]).not.toHaveProperty("capabilities");
+      expect(statusData.providers[0]).not.toHaveProperty("supportedFilters");
+      expect(statusData.providers[0]).toHaveProperty("usable");
+      expect(statusData.providers[0]).toHaveProperty("reason");
+
+      container.router.updateRoutes([
+        {
+          metadata: tavilyMetadata,
+          enabled: true,
+          priority: 100,
+          weight: 1,
+          timeoutMs: 5_000,
+          async execute() {
+            return {
+              output: {
+                items: [
+                  {
+                    title: "Long Snippet Result",
+                    url: "https://example.com/long-snippet",
+                    snippet: `${"alpha beta gamma ".repeat(60)}tail`
+                  }
+                ],
+                rawCount: 1
+              }
+            };
+          }
+        }
+      ]);
+
+      const cappedMany = await mcpClient.callTool({
+        name: "search_many",
+        arguments: { queries: ["snippet budget test"] }
+      });
+      const cappedFirst = (
+        cappedMany.structuredContent as {
+          searches: Array<{ results: Array<{ snippet: string }> }>;
+        }
+      ).searches[0]?.results[0];
+      expect(cappedFirst?.snippet.length).toBeLessThanOrEqual(503);
+
+      const customCapped = await mcpClient.callTool({
+        name: "search_web",
+        arguments: { query: "snippet budget custom", maxSnippetChars: 150 }
+      });
+      const customFirst = (
+        customCapped.structuredContent as { results: Array<{ snippet: string }> }
+      ).results[0];
+      expect(customFirst?.snippet.length).toBeLessThanOrEqual(153);
+
+      const blockedFetch = await mcpClient.callTool({
+        name: "fetch_url",
+        arguments: { url: "http://127.0.0.1/secret", offset: 0 }
+      });
+      expect(blockedFetch.isError).toBe(true);
+      expect((blockedFetch.structuredContent as Record<string, unknown>).errorCode).toBe(
+        "ssrf_blocked"
+      );
+
+      const manyFetch = await mcpClient.callTool({
+        name: "fetch_many",
+        arguments: {
+          urls: [
+            "http://127.0.0.1/1",
+            "http://127.0.0.1/2",
+            "http://127.0.0.1/3",
+            "http://127.0.0.1/4",
+            "http://127.0.0.1/5",
+            "http://127.0.0.1/6"
+          ]
+        }
+      });
+      const manyPages = (manyFetch.structuredContent as { pages: Array<Record<string, unknown>> })
+        .pages;
+      expect(manyPages).toHaveLength(6);
+      expect(manyPages[0]?.errorCode).toBe("ssrf_blocked");
+    } finally {
+      await mcpClient.close();
+      await mcpServer.close();
     }
   });
 });

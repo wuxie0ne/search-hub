@@ -1,8 +1,15 @@
 import type Database from "better-sqlite3";
-import { count, eq } from "drizzle-orm";
+import { count, eq, notInArray } from "drizzle-orm";
 import type { Logger } from "pino";
 import type { AppConfig } from "../config.js";
-import { adminUsers, openDatabase, providers, settings, type AppDatabase } from "../db/index.js";
+import {
+  adminUsers,
+  credentials,
+  openDatabase,
+  providers,
+  settings,
+  type AppDatabase
+} from "../db/index.js";
 import { KeyPoolService } from "../keypool/service.js";
 import { ProviderRegistry } from "../providers/registry.js";
 import { TtlCache } from "../router/cache.js";
@@ -28,19 +35,46 @@ export interface AppContainer {
   applySettings(): Promise<void>;
 }
 
+const DEFAULT_PROVIDER_TUNING: Record<
+  string,
+  { enabled?: boolean; priority: number; weight: number }
+> = {
+  keenable: { priority: 90, weight: 2 },
+  parallel: { priority: 95, weight: 2 },
+  exa: { priority: 100, weight: 2 },
+  tavily: { priority: 100, weight: 1 },
+  linkup: { priority: 100, weight: 2 },
+  serper: { priority: 105, weight: 2 },
+  brave: { priority: 105, weight: 2 },
+  bocha: { priority: 105, weight: 2 },
+  zhipu: { priority: 110, weight: 1 },
+  metaso: { priority: 115, weight: 1 },
+  searxng: { priority: 115, weight: 1 },
+  anysearch: { priority: 120, weight: 1 },
+  duckduckgo: { enabled: true, priority: 900, weight: 1 }
+};
+
 async function syncProviders(db: AppDatabase, registry: ProviderRegistry): Promise<void> {
-  for (const meta of registry.catalog()) {
-    const isDefaultFallback = meta.id === "duckduckgo";
+  const catalog = registry.catalog();
+  for (const meta of catalog) {
+    const tuning = DEFAULT_PROVIDER_TUNING[meta.id] ?? { priority: 100, weight: 1 };
     await db
       .insert(providers)
       .values({
         code: meta.id,
-        enabled: isDefaultFallback,
-        priority: isDefaultFallback ? 900 : 100,
-        weight: 1,
+        enabled: tuning.enabled ?? false,
+        priority: tuning.priority,
+        weight: tuning.weight,
         timeoutMs: 10_000
       })
       .onConflictDoNothing({ target: providers.code });
+  }
+
+  const validCodes = catalog.map((m) => m.id);
+  if (validCodes.length > 0) {
+    const credRows = await db.select({ providerCode: credentials.providerCode }).from(credentials);
+    const protectedCodes = new Set([...validCodes, ...credRows.map((c) => c.providerCode)]);
+    await db.delete(providers).where(notInArray(providers.code, [...protectedCodes]));
   }
 }
 

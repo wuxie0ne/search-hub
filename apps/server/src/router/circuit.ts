@@ -7,7 +7,12 @@ export interface CircuitSnapshot {
 export class CircuitBreaker {
   readonly #records = new Map<
     string,
-    { state: "closed" | "open" | "half_open"; consecutiveFailures: number; openedAt?: number }
+    {
+      state: "closed" | "open" | "half_open";
+      consecutiveFailures: number;
+      openedAt?: number;
+      cooldownMs?: number;
+    }
   >();
   readonly #failureThreshold: number;
   readonly #cooldownMs: number;
@@ -21,7 +26,8 @@ export class CircuitBreaker {
     const rec = this.#records.get(providerCode);
     if (!rec || rec.state === "closed") return true;
     if (rec.state === "open") {
-      if (rec.openedAt !== undefined && now - rec.openedAt >= this.#cooldownMs) {
+      const cooldown = rec.cooldownMs ?? this.#cooldownMs;
+      if (rec.openedAt !== undefined && now - rec.openedAt >= cooldown) {
         rec.state = "half_open";
         return true;
       }
@@ -32,6 +38,16 @@ export class CircuitBreaker {
 
   recordSuccess(providerCode: string): void {
     this.#records.set(providerCode, { state: "closed", consecutiveFailures: 0 });
+  }
+
+  trip(providerCode: string, cooldownMs = this.#cooldownMs, now = Date.now()): void {
+    const rec = this.#records.get(providerCode);
+    this.#records.set(providerCode, {
+      state: "open",
+      consecutiveFailures: Math.max(this.#failureThreshold, (rec?.consecutiveFailures ?? 0) + 1),
+      openedAt: now,
+      cooldownMs
+    });
   }
 
   recordFailure(providerCode: string, now = Date.now()): void {

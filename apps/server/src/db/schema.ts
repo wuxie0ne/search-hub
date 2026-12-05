@@ -97,6 +97,7 @@ export const apiTokens = sqliteTable(
     name: text("name").notNull(),
     tokenHash: text("token_hash").notNull(),
     tokenPrefix: text("token_prefix").notNull(),
+    encryptedToken: text("encrypted_token").notNull(),
     scopes: text("scopes", { mode: "json" }).$type<string[]>().notNull(),
     allowedProviders: text("allowed_providers", { mode: "json" })
       .$type<string[]>()

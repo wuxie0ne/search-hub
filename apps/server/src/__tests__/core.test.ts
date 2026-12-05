@@ -198,4 +198,40 @@ describe("security primitives", () => {
     expect(markdown).toContain("```python");
     expect(markdown).toContain('print("hello")');
   });
+
+  it("extracts publishedAt from metadata/JSON-LD and drops nameless image noise", () => {
+    const newsHtml = `
+      <html>
+        <head>
+          <meta name="twitter:title" content="AI Model Release" />
+          <meta property="article:published_time" content="2026-12-04T16:56:51+08:00" />
+        </head>
+        <body>
+          <article>
+            <h1>AI Model Release</h1>
+            <p><img id="wx_img" src="https://cdn.example.com/pixel.png" /></p>
+            <p><img src="https://cdn.example.com/arch.png" alt="Architecture diagram" /></p>
+            <p>First paragraph of the news report.</p>
+          </article>
+        </body>
+      </html>
+    `;
+    const parsed = htmlToCleanMarkdown(newsHtml, "https://news.example.com/post/1");
+    expect(parsed.title).toBe("AI Model Release");
+    expect(parsed.publishedAt).toBe("2026-12-04T16:56:51+08:00");
+    expect(parsed.markdown).not.toContain("pixel.png");
+    expect(parsed.markdown).toContain("Architecture diagram");
+
+    const jsonLdHtml = `
+      <html>
+        <head>
+          <title>JSON-LD Article</title>
+          <script type="application/ld+json">{"@type":"NewsArticle","datePublished":"2026-12-03T09:00:00Z"}</script>
+        </head>
+        <body><article><p>Body content here for readability.</p></article></body>
+      </html>
+    `;
+    const parsedLd = htmlToCleanMarkdown(jsonLdHtml, "https://news.example.com/post/2");
+    expect(parsedLd.publishedAt).toBe("2026-12-03T09:00:00Z");
+  });
 });

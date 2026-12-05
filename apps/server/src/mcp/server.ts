@@ -1,7 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { SearchService } from "../app/search-service.js";
+import { summarizeProviderStatus, type SearchService } from "../app/search-service.js";
+import { truncateSnippet } from "../core/normalizer.js";
 import {
   FreshnessSchema,
   SearchIntentSchema,
@@ -9,12 +10,15 @@ import {
   SearchStrategySchema,
   type SearchResponse
 } from "../core/types.js";
+import { RouterError } from "../router/router.js";
+import { FetchError } from "../security/ssrf.js";
 
 const SERVER_INSTRUCTIONS = `SearchHub is your unified web search and page fetch gateway.
-- Use search_web for a single query (default strategy: auto).
-- Use search_many for 2-5 distinct sub-queries in parallel.
-- Use fetch_url or fetch_many to read full text of specific URLs.
-- Use get_capabilities and get_provider_status to inspect available providers and filters.`;
+- Use search_web for a single query (default strategy: auto) or search_many for 2-5 distinct sub-queries in parallel.
+- Filters like language, region, and freshness are best-effort unless strictFilters=true; check ignoredFilters in the response to see if any requested filter was relaxed or unsupported.
+- If search fails across all providers, inspect the structured attempts and skippedByFilters diagnostics, relax filters, or fall back to fetch_url / fetch_many on known authoritative pages.
+- Use fetch_url or fetch_many (with offset/maxCharacters pagination) to read full text of specific URLs.
+- Use get_capabilities and get_provider_status to inspect provider capabilities, filters, and live usability.`;
 
 interface AuthExtra {
   requestId: string | number;
@@ -51,8 +55,78 @@ function jsonResult(value: unknown): CallToolResult {
   };
 }
 
-export function formatMcpSearchResponse(res: SearchResponse, verbose: boolean) {
-  if (verbose) return res;
+function errorResult(payload: Record<string, unknown>): CallToolResult {
+  return {
+    isError: true,
+    content: [{ type: "text", text: JSON.stringify(payload) }],
+    structuredContent: payload
+  };
+}
+
+function formatRouterError(error: unknown, query?: string): Record<string, unknown> {
+  if (error instanceof RouterError) {
+    return {
+      ...(query !== undefined ? { query } : {}),
+      error: error.message,
+      errorCode: error.code,
+      ...(error.details?.attempts ? { attempts: error.details.attempts } : {}),
+      ...(error.details?.skippedByFilters ? { skippedByFilters: error.details.skippedByFilters } : {}),
+      ...(error.details?.hint ? { hint: error.details.hint } : {})
+    };
+  }
+  return {
+    ...(query !== undefined ? { query } : {}),
+    error: error instanceof Error ? error.message : "Search failed",
+    errorCode: "search_failed"
+  };
+}
+
+function formatFetchError(error: unknown, url?: string): Record<string, unknown> {
+  if (error instanceof FetchError) {
+    return {
+      ...(url !== undefined ? { url } : {}),
+      error: error.message,
+      errorCode: error.code,
+      ...(error.httpStatus !== undefined ? { httpStatus: error.httpStatus } : {})
+    };
+  }
+  return {
+    ...(url !== undefined ? { url } : {}),
+    error: error instanceof Error ? error.message : "Fetch failed",
+    errorCode: "fetch_failed"
+  };
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const idx = next++;
+      results[idx] = await fn(items[idx]!, idx);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
+  return results;
+}
+
+export function formatMcpSearchResponse(
+  res: SearchResponse,
+  verbose: boolean,
+  maxSnippetChars?: number
+) {
+  const applySnippetCap = <T extends { snippet: string }>(items: readonly T[]): T[] =>
+    maxSnippetChars !== undefined
+      ? items.map((item) => ({ ...item, snippet: truncateSnippet(item.snippet, maxSnippetChars) }))
+      : [...items];
+
+  if (verbose) {
+    return maxSnippetChars !== undefined ? { ...res, results: applySnippetCap(res.results) } : res;
+  }
   return {
     requestId: res.requestId,
     status: res.status,
@@ -60,7 +134,8 @@ export function formatMcpSearchResponse(res: SearchResponse, verbose: boolean) {
     deduplicatedCount: res.deduplicatedCount,
     cacheHit: res.cacheHit,
     latencyMs: res.latencyMs,
-    results: res.results.map(({ normalizedUrl: _ignored, ...rest }) => rest)
+    ...(res.ignoredFilters?.length ? { ignoredFilters: res.ignoredFilters } : {}),
+    results: applySnippetCap(res.results.map(({ normalizedUrl: _ignored, ...rest }) => rest))
   };
 }
 
@@ -78,7 +153,7 @@ export function createMcpServer(searchService: SearchService): McpServer {
     {
       title: "Search the web",
       description:
-        "Search configured providers through SearchHub. Use strategy=auto for general queries or parallel for multi-source fusion.",
+        "Search configured providers through SearchHub. Use strategy=auto for hedged/fallback routing or parallel for multi-source fusion. Filters (language, region, freshness) are best-effort unless strictFilters=true; check ignoredFilters if any filter was relaxed. When all providers fail, returns structured attempts/skippedByFilters diagnostics; fall back to fetch_url/fetch_many on known authoritative URLs instead of blindly retrying.",
       inputSchema: {
         query: z.string().trim().min(1).max(2_000),
         strategy: SearchStrategySchema.default("auto"),
@@ -91,6 +166,8 @@ export function createMcpServer(searchService: SearchService): McpServer {
         includeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
         excludeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
         includeContent: z.boolean().default(false),
+        strictFilters: z.boolean().default(false),
+        maxSnippetChars: z.number().int().min(100).max(2_000).optional(),
         verbose: z.boolean().default(false)
       },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
@@ -99,10 +176,14 @@ export function createMcpServer(searchService: SearchService): McpServer {
       const authExtra = extra as unknown as AuthExtra;
       requireScope(authExtra, "search:read");
       const access = accessFromExtra(authExtra);
-      const { verbose, ...searchParams } = params;
+      const { verbose, maxSnippetChars, ...searchParams } = params;
       const req = SearchRequestSchema.parse(searchParams);
-      const out = await searchService.search(req, String(authExtra.requestId), authExtra.signal, access);
-      return jsonResult(formatMcpSearchResponse(out, verbose));
+      try {
+        const out = await searchService.search(req, String(authExtra.requestId), authExtra.signal, access);
+        return jsonResult(formatMcpSearchResponse(out, verbose, maxSnippetChars));
+      } catch (error) {
+        return errorResult(formatRouterError(error, req.query));
+      }
     }
   );
 
@@ -110,7 +191,8 @@ export function createMcpServer(searchService: SearchService): McpServer {
     "search_many",
     {
       title: "Search multiple queries",
-      description: "Run 1 to 5 independent search queries concurrently.",
+      description:
+        "Run 1 to 5 independent search queries concurrently. Uses a compact snippet budget (maxSnippetChars=500 by default) for batch context efficiency; filters are best-effort unless strictFilters=true.",
       inputSchema: {
         queries: z.array(z.string().trim().min(1).max(2_000)).min(1).max(5),
         strategy: SearchStrategySchema.default("auto"),
@@ -123,6 +205,8 @@ export function createMcpServer(searchService: SearchService): McpServer {
         includeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
         excludeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
         includeContent: z.boolean().default(false),
+        strictFilters: z.boolean().default(false),
+        maxSnippetChars: z.number().int().min(100).max(2_000).default(500),
         verbose: z.boolean().default(false)
       },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
@@ -144,15 +228,20 @@ export function createMcpServer(searchService: SearchService): McpServer {
             ...(params.freshness ? { freshness: params.freshness } : {}),
             includeDomains: params.includeDomains,
             excludeDomains: params.excludeDomains,
-            includeContent: params.includeContent
+            includeContent: params.includeContent,
+            strictFilters: params.strictFilters
           });
-          const out = await searchService.search(
-            req,
-            `${String(authExtra.requestId)}-${i + 1}`,
-            authExtra.signal,
-            access
-          );
-          return formatMcpSearchResponse(out, params.verbose);
+          try {
+            const out = await searchService.search(
+              req,
+              `${String(authExtra.requestId)}-${i + 1}`,
+              authExtra.signal,
+              access
+            );
+            return formatMcpSearchResponse(out, params.verbose, params.maxSnippetChars);
+          } catch (error) {
+            return formatRouterError(error, query);
+          }
         })
       );
       return jsonResult({ searches: results });
@@ -163,18 +252,29 @@ export function createMcpServer(searchService: SearchService): McpServer {
     "fetch_url",
     {
       title: "Fetch public URL content",
-      description: "Safely fetch and extract text content from a public HTTP/HTTPS URL.",
+      description:
+        "Safely fetch and extract clean Markdown (plus title and publishedAt when available) from a public HTTP/HTTPS URL. Supports offset/maxCharacters pagination using totalLength and nextOffset without re-fetching cached pages.",
       inputSchema: {
         url: z.url(),
-        maxCharacters: z.number().int().min(200).max(100_000).default(12_000)
+        maxCharacters: z.number().int().min(200).max(100_000).default(12_000),
+        offset: z.number().int().min(0).max(500_000).default(0)
       },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
     },
     async (params, extra) => {
       const authExtra = extra as unknown as AuthExtra;
       requireScope(authExtra, "fetch:read");
-      const out = await searchService.fetch(params.url, params.maxCharacters, authExtra.signal);
-      return jsonResult(out);
+      try {
+        const out = await searchService.fetch(
+          params.url,
+          params.maxCharacters,
+          authExtra.signal,
+          params.offset
+        );
+        return jsonResult(out);
+      } catch (error) {
+        return errorResult(formatFetchError(error, params.url));
+      }
     }
   );
 
@@ -182,28 +282,25 @@ export function createMcpServer(searchService: SearchService): McpServer {
     "fetch_many",
     {
       title: "Fetch multiple public URLs",
-      description: "Fetch 1 to 5 public URLs concurrently.",
+      description:
+        "Fetch 1 to 10 public URLs concurrently (internal concurrency cap: 5). Ideal as a fallback when search is unavailable or for reading known listing/article pages, with offset/maxCharacters pagination.",
       inputSchema: {
-        urls: z.array(z.url()).min(1).max(5),
-        maxCharacters: z.number().int().min(200).max(50_000).default(8_000)
+        urls: z.array(z.url()).min(1).max(10),
+        maxCharacters: z.number().int().min(200).max(50_000).default(8_000),
+        offset: z.number().int().min(0).max(500_000).default(0)
       },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
     },
     async (params, extra) => {
       const authExtra = extra as unknown as AuthExtra;
       requireScope(authExtra, "fetch:read");
-      const pages = await Promise.all(
-        params.urls.map(async (url) => {
-          try {
-            return await searchService.fetch(url, params.maxCharacters, authExtra.signal);
-          } catch (error) {
-            return {
-              url,
-              error: error instanceof Error ? error.message : "Fetch failed"
-            };
-          }
-        })
-      );
+      const pages = await mapWithConcurrency(params.urls, 5, async (url) => {
+        try {
+          return await searchService.fetch(url, params.maxCharacters, authExtra.signal, params.offset);
+        } catch (error) {
+          return formatFetchError(error, url);
+        }
+      });
       return jsonResult({ pages });
     }
   );
@@ -227,7 +324,8 @@ export function createMcpServer(searchService: SearchService): McpServer {
     "get_provider_status",
     {
       title: "Get provider status",
-      description: "Inspect live enablement, circuit state, and active credential counts.",
+      description:
+        "Inspect live usability summary (usable vs unusable reasons), enablement, circuit state, and active credential counts.",
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true }
     },
@@ -235,7 +333,8 @@ export function createMcpServer(searchService: SearchService): McpServer {
       const authExtra = extra as unknown as AuthExtra;
       requireScope(authExtra, "providers:read");
       const access = accessFromExtra(authExtra);
-      return jsonResult({ providers: await searchService.status(access.allowedProviders) });
+      const providers = await searchService.status(access.allowedProviders);
+      return jsonResult({ summary: summarizeProviderStatus(providers), providers });
     }
   );
 

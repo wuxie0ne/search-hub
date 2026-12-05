@@ -1,8 +1,10 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppContainer } from "../app/container.js";
+import { summarizeProviderStatus } from "../app/search-service.js";
 import { FetchRequestSchema, SearchRequestSchema } from "../core/types.js";
 import { RouterError } from "../router/router.js";
+import { FetchError } from "../security/ssrf.js";
 import { jsonError, requireTokenScope, type AppEnv } from "./middleware.js";
 
 export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
@@ -28,7 +30,7 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
       return c.json(output);
     } catch (error) {
       if (error instanceof RouterError) {
-        return jsonError(c, error.status, error.code, error.message);
+        return jsonError(c, error.status, error.code, error.message, error.details);
       }
       return jsonError(
         c,
@@ -77,7 +79,8 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
             query,
             error: {
               code: error instanceof RouterError ? error.code : "search_failed",
-              message: error instanceof Error ? error.message : "Search failed"
+              message: error instanceof Error ? error.message : "Search failed",
+              ...(error instanceof RouterError && error.details ? { details: error.details } : {})
             }
           };
         }
@@ -96,10 +99,20 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
       const page = await container.searchService.fetch(
         parsed.data.url,
         parsed.data.maxCharacters,
-        c.req.raw.signal
+        c.req.raw.signal,
+        parsed.data.offset
       );
       return c.json({ requestId: c.get("requestId"), ...page });
     } catch (error) {
+      if (error instanceof FetchError) {
+        return jsonError(
+          c,
+          502,
+          error.code,
+          error.message,
+          error.httpStatus !== undefined ? { httpStatus: error.httpStatus } : undefined
+        );
+      }
       return jsonError(
         c,
         502,
@@ -116,7 +129,7 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
   app.get("/status", requireTokenScope(container, "providers:read"), async (c) => {
     const token = c.get("apiToken")!;
     const providers = await container.searchService.status(token.allowedProviders);
-    return c.json({ providers });
+    return c.json({ summary: summarizeProviderStatus(providers), providers });
   });
 
   return app;

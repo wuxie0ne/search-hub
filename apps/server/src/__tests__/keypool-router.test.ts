@@ -1,12 +1,18 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { SearchService } from "../app/search-service.js";
+import type { AppConfig } from "../config.js";
 import { DEFAULT_CONTENT_MAX_CHARS } from "../core/normalizer.js";
 import { ProviderError, SearchRequestSchema } from "../core/types.js";
+import { openDatabase } from "../db/index.js";
 import { KeyPoolCoordinator, type CredentialCandidate } from "../keypool/coordinator.js";
 import { anysearchMetadata } from "../providers/adapters/anysearch.js";
 import { exaMetadata } from "../providers/adapters/exa.js";
 import { keenableMetadata } from "../providers/adapters/keenable.js";
+import { parallelMetadata } from "../providers/adapters/parallel.js";
 import { tavilyMetadata } from "../providers/adapters/tavily.js";
 import { serperMetadata } from "../providers/adapters/serper.js";
+import { ProviderRegistry } from "../providers/registry.js";
 import { TtlCache } from "../router/cache.js";
 import { CircuitBreaker } from "../router/circuit.js";
 import { RouterError, SearchRouter, type ProviderRoute } from "../router/router.js";
@@ -608,5 +614,248 @@ describe("SearchRouter & CircuitBreaker", () => {
       );
     }
     expect(circuit.snapshot("tavily").state).toBe("closed");
+  });
+
+  it("includes diagnostic attempts on RouterError and supports best-effort freshness relaxation vs strictFilters", async () => {
+    const circuit = new CircuitBreaker();
+    let seenKeenableFreshness: string | undefined = "sentinel";
+
+    const router = new SearchRouter(
+      [
+        {
+          metadata: tavilyMetadata,
+          enabled: true,
+          priority: 100,
+          weight: 1,
+          timeoutMs: 5_000,
+          async execute() {
+            throw new ProviderError({
+              code: "rate_limited",
+              message: "429 Too Many Requests",
+              retryable: true,
+              affectsCredential: true
+            });
+          }
+        },
+        {
+          metadata: keenableMetadata,
+          enabled: true,
+          priority: 90,
+          weight: 2,
+          timeoutMs: 5_000,
+          async execute(input) {
+            seenKeenableFreshness = input.freshness;
+            return {
+              output: {
+                items: [{ title: "Keenable Fallback", url: "https://k.dev/news", snippet: "ok" }],
+                rawCount: 1
+              }
+            };
+          }
+        },
+        {
+          metadata: parallelMetadata,
+          enabled: true,
+          priority: 110,
+          weight: 1,
+          timeoutMs: 5_000,
+          async execute() {
+            return {
+              output: {
+                items: [{ title: "Parallel Fallback", url: "https://p.dev/news", snippet: "ok 2" }],
+                rawCount: 1
+              }
+            };
+          }
+        }
+      ],
+      { circuit, autoMaxProviders: 2 }
+    );
+
+    const relaxed = await router.search(
+      SearchRequestSchema.parse({
+        query: "llm news",
+        intent: "news",
+        freshness: "month"
+      }),
+      { requestId: "fresh-relax" }
+    );
+    expect(relaxed.providersUsed).toEqual(["keenable", "parallel"]);
+    expect(relaxed.ignoredFilters).toEqual(["freshness", "intent:news"]);
+    expect(seenKeenableFreshness).toBeUndefined();
+
+    await expect(
+      router.search(
+        SearchRequestSchema.parse({
+          query: "llm news",
+          intent: "news",
+          freshness: "month",
+          strictFilters: true
+        }),
+        { requestId: "fresh-strict" }
+      )
+    ).rejects.toSatisfy((err: unknown) => {
+      if (!(err instanceof RouterError)) return false;
+      expect(err.code).toBe("all_providers_failed");
+      expect(err.details?.attempts).toHaveLength(1);
+      expect(err.details?.attempts?.[0]).toMatchObject({
+        provider: "tavily",
+        errorCode: "rate_limited"
+      });
+      expect(err.details?.skippedByFilters).toEqual([
+        { provider: "keenable", missing: ["intent:news", "freshness"] },
+        { provider: "parallel", missing: ["intent:news", "freshness"] }
+      ]);
+      expect(err.details?.hint).toBeTruthy();
+      return true;
+    });
+  });
+
+  it("cools down optional providers on quota_exhausted and repeated rate_limited failures", async () => {
+    const circuit = new CircuitBreaker(2, 30_000);
+    let anysearchCalls = 0;
+    let ddgCalls = 0;
+
+    const router = new SearchRouter(
+      [
+        {
+          metadata: anysearchMetadata,
+          enabled: true,
+          priority: 80,
+          weight: 1,
+          timeoutMs: 5_000,
+          async execute() {
+            anysearchCalls += 1;
+            throw new ProviderError({
+              code: "quota_exhausted",
+              message: "402 free quota exhausted",
+              retryable: false,
+              affectsCredential: true
+            });
+          }
+        },
+        {
+          metadata: { ...tavilyMetadata, id: "duckduckgo", name: "DuckDuckGo", credentialMode: "optional" },
+          enabled: true,
+          priority: 90,
+          weight: 1,
+          timeoutMs: 5_000,
+          async execute() {
+            ddgCalls += 1;
+            throw new ProviderError({
+              code: "rate_limited",
+              message: "202 anti-bot challenge",
+              retryable: true,
+              affectsCredential: true
+            });
+          }
+        },
+        {
+          metadata: keenableMetadata,
+          enabled: true,
+          priority: 100,
+          weight: 2,
+          timeoutMs: 5_000,
+          async execute() {
+            return {
+              output: {
+                items: [{ title: "Keenable OK", url: "https://k.dev/ok", snippet: "ok" }],
+                rawCount: 1
+              }
+            };
+          }
+        }
+      ],
+      { circuit, autoMaxProviders: 1 }
+    );
+
+    // Run 1: anysearch fails with quota_exhausted -> immediately trips circuit; ddg fails once (below threshold 2) -> keenable succeeds
+    const r1 = await router.search(SearchRequestSchema.parse({ query: "cooldown test" }), {
+      requestId: "cd-1"
+    });
+    expect(r1.providersUsed).toEqual(["keenable"]);
+    expect(anysearchCalls).toBe(1);
+    expect(ddgCalls).toBe(1);
+    expect(circuit.snapshot("anysearch").state).toBe("open");
+    expect(circuit.snapshot("duckduckgo").state).toBe("closed");
+
+    // Run 2: anysearch skipped via open circuit; ddg fails a 2nd time -> opens circuit; keenable succeeds
+    const r2 = await router.search(SearchRequestSchema.parse({ query: "cooldown test 2" }), {
+      requestId: "cd-2"
+    });
+    expect(r2.providersUsed).toEqual(["keenable"]);
+    expect(anysearchCalls).toBe(1);
+    expect(ddgCalls).toBe(2);
+    expect(circuit.snapshot("duckduckgo").state).toBe("open");
+    expect(r2.attempts.find((a) => a.provider === "anysearch")?.status).toBe("skipped");
+
+    // Run 3: both anysearch and duckduckgo are skipped by circuit breaker
+    const r3 = await router.search(SearchRequestSchema.parse({ query: "cooldown test 3" }), {
+      requestId: "cd-3"
+    });
+    expect(r3.providersUsed).toEqual(["keenable"]);
+    expect(anysearchCalls).toBe(1);
+    expect(ddgCalls).toBe(2);
+  });
+
+  it("paginates cached fetch content with offset, totalLength, and nextOffset", async () => {
+    const { sqlite, db } = openDatabase(":memory:");
+    try {
+      const fetchCache = new TtlCache(50);
+      const url = "https://example.com/long-article";
+      const key = `fetch:v2:${createHash("sha256").update(url).digest("hex")}`;
+      fetchCache.set(
+        key,
+        {
+          url,
+          title: "Long Article",
+          publishedAt: "2026-12-04T08:00:00Z",
+          content: "0123456789abcdefghij",
+          fetchedAt: "2026-12-05T00:00:00Z"
+        },
+        3_600
+      );
+      const service = new SearchService({
+        router: new SearchRouter([], { circuit: new CircuitBreaker() }),
+        db,
+        fetchCache,
+        registry: new ProviderRegistry([]),
+        circuit: new CircuitBreaker(),
+        config: { PROVIDER_TIMEOUT_MS: 5_000, SEARCH_LOG_QUERY_TEXT: true } as AppConfig
+      });
+
+      const page1 = await service.fetch(url, 8, undefined, 0);
+      expect(page1).toMatchObject({
+        url,
+        title: "Long Article",
+        publishedAt: "2026-12-04T08:00:00Z",
+        content: "01234567",
+        offset: 0,
+        totalLength: 20,
+        truncated: true,
+        nextOffset: 8,
+        cacheHit: true
+      });
+
+      const page2 = await service.fetch(url, 8, undefined, 8);
+      expect(page2).toMatchObject({
+        content: "89abcdef",
+        offset: 8,
+        totalLength: 20,
+        truncated: true,
+        nextOffset: 16
+      });
+
+      const page3 = await service.fetch(url, 8, undefined, 16);
+      expect(page3).toMatchObject({
+        content: "ghij",
+        offset: 16,
+        totalLength: 20,
+        truncated: false,
+        nextOffset: null
+      });
+    } finally {
+      sqlite.close();
+    }
   });
 });

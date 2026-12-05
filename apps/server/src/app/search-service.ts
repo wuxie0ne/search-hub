@@ -4,7 +4,6 @@ import type { AppConfig } from "../config.js";
 import {
   ProviderError,
   type FetchResponse,
-  type ProviderMetadata,
   type SearchRequest,
   type SearchResponse
 } from "../core/types.js";
@@ -21,13 +20,46 @@ export interface SearchAccess {
   readonly allowedProviders?: readonly string[];
 }
 
+export type ProviderUnusableReason =
+  | "disabled_by_config"
+  | "circuit_open"
+  | "no_active_credentials";
+
 export interface ProviderStatusItem {
-  readonly metadata: ProviderMetadata;
+  readonly id: string;
+  readonly name: string;
+  readonly credentialMode: "required" | "optional";
   readonly enabled: boolean;
+  readonly usable: boolean;
+  readonly reason: ProviderUnusableReason | null;
   readonly priority: number;
   readonly weight: number;
   readonly circuitState: "closed" | "open" | "half_open";
   readonly activeCredentials: number;
+}
+
+export function summarizeProviderStatus(items: readonly ProviderStatusItem[]): {
+  usable: string[];
+  unusable: Record<string, ProviderUnusableReason>;
+} {
+  const usable: string[] = [];
+  const unusable: Record<string, ProviderUnusableReason> = {};
+  for (const item of items) {
+    if (item.usable) {
+      usable.push(item.id);
+    } else if (item.reason) {
+      unusable[item.id] = item.reason;
+    }
+  }
+  return { usable, unusable };
+}
+
+interface CachedFullPage {
+  readonly url: string;
+  readonly title?: string;
+  readonly publishedAt?: string;
+  readonly content: string;
+  readonly fetchedAt: string;
 }
 
 export class SearchService {
@@ -97,6 +129,8 @@ export class SearchService {
     } catch (error) {
       const latencyMs = Math.round(performance.now() - startedAt);
       const errorCode = error instanceof RouterError ? error.code : "search_failed";
+      const attemptsJson =
+        error instanceof RouterError && error.details?.attempts ? [...error.details.attempts] : [];
       await this.#writeLog({
         requestId,
         apiTokenId: access.apiTokenId ?? null,
@@ -108,7 +142,7 @@ export class SearchService {
         resultCount: 0,
         cacheHit: false,
         latencyMs,
-        attemptsJson: [],
+        attemptsJson,
         errorCode
       });
       throw error;
@@ -118,23 +152,46 @@ export class SearchService {
   async fetch(
     url: string,
     maxCharacters: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    offset = 0
   ): Promise<FetchResponse> {
-    const key = `fetch:${createHash("sha256").update(`${url}:${maxCharacters}`).digest("hex")}`;
-    const cached = this.#fetchCache.get<FetchResponse>(key);
-    if (cached) return { ...cached, cacheHit: true };
+    const key = `fetch:v2:${createHash("sha256").update(url).digest("hex")}`;
+    let cached = this.#fetchCache.get<CachedFullPage>(key);
+    const cacheHit = Boolean(cached);
 
-    const page = await fetchPublicText(url, {
-      maxCharacters,
-      timeoutMs: this.#config.PROVIDER_TIMEOUT_MS,
-      ...(signal ? { signal } : {})
-    });
-    const output: FetchResponse = {
-      ...page,
-      cacheHit: false
+    if (!cached) {
+      const page = await fetchPublicText(url, {
+        timeoutMs: this.#config.PROVIDER_TIMEOUT_MS,
+        ...(signal ? { signal } : {})
+      });
+      cached = {
+        url: page.url,
+        ...(page.title ? { title: page.title } : {}),
+        ...(page.publishedAt ? { publishedAt: page.publishedAt } : {}),
+        content: page.content,
+        fetchedAt: page.fetchedAt
+      };
+      this.#fetchCache.set(key, cached, 3_600);
+    }
+
+    const totalLength = cached.content.length;
+    const safeOffset = Math.min(Math.max(0, offset), totalLength);
+    const content = cached.content.slice(safeOffset, safeOffset + maxCharacters);
+    const truncated = safeOffset + content.length < totalLength;
+    const nextOffset = truncated ? safeOffset + content.length : null;
+
+    return {
+      url: cached.url,
+      ...(cached.title ? { title: cached.title } : {}),
+      ...(cached.publishedAt ? { publishedAt: cached.publishedAt } : {}),
+      content,
+      offset: safeOffset,
+      totalLength,
+      truncated,
+      nextOffset,
+      fetchedAt: cached.fetchedAt,
+      cacheHit
     };
-    this.#fetchCache.set(key, output, 3_600);
-    return output;
   }
 
   capabilities() {
@@ -155,18 +212,32 @@ export class SearchService {
 
     const result: ProviderStatusItem[] = [];
     for (const adapter of this.#registry.list()) {
-      const id = adapter.metadata.id;
+      const meta = adapter.metadata;
+      const id = meta.id;
       if (allowedSet && !allowedSet.has(id)) continue;
       const row = rows.find((r) => r.code === id);
+      const enabled = row?.enabled ?? false;
+      const circuitState = this.#circuit.snapshot(id).state;
       const activeCredentials = credRows.filter(
         (c) => c.providerCode === id && c.status === "active"
       ).length;
+      const reason: ProviderUnusableReason | null = !enabled
+        ? "disabled_by_config"
+        : circuitState === "open"
+          ? "circuit_open"
+          : meta.credentialMode === "required" && activeCredentials === 0
+            ? "no_active_credentials"
+            : null;
       result.push({
-        metadata: adapter.metadata,
-        enabled: row?.enabled ?? false,
+        id,
+        name: meta.name,
+        credentialMode: meta.credentialMode,
+        enabled,
+        usable: reason === null,
+        reason,
         priority: row?.priority ?? 100,
         weight: row?.weight ?? 1,
-        circuitState: this.#circuit.snapshot(id).state,
+        circuitState,
         activeCredentials
       });
     }

@@ -32,6 +32,10 @@ const TokenPatchSchema = z
   })
   .strict();
 
+function apiTokenAad(tokenId: string): string {
+  return `api_token:${tokenId}`;
+}
+
 export function createAdminTokenRoutes(container: AppContainer): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   app.use("*", requireAdmin(container));
@@ -64,11 +68,13 @@ export function createAdminTokenRoutes(container: AppContainer): Hono<AppEnv> {
     }
     const { token, prefix, hash } = generateApiToken();
     const id = randomUUID();
+    const encryptedToken = container.secretBox.encrypt(token, apiTokenAad(id));
     await container.db.insert(apiTokens).values({
       id,
       name: parsed.data.name,
       tokenHash: hash,
       tokenPrefix: prefix,
+      encryptedToken,
       scopes: parsed.data.scopes,
       allowedProviders: parsed.data.allowedProviders,
       rpmLimit: parsed.data.rpmLimit,
@@ -91,6 +97,24 @@ export function createAdminTokenRoutes(container: AppContainer): Hono<AppEnv> {
       },
       201
     );
+  });
+
+  app.get("/tokens/:id/secret", async (c) => {
+    const id = c.req.param("id");
+    const row = await container.db.query.apiTokens.findFirst({
+      where: eq(apiTokens.id, id)
+    });
+    if (!row) {
+      return jsonError(c, 404, "not_found", "Token not found");
+    }
+    let plaintextToken: string;
+    try {
+      plaintextToken = container.secretBox.decrypt(row.encryptedToken, apiTokenAad(row.id));
+    } catch {
+      return jsonError(c, 500, "decrypt_failed", "Failed to decrypt token");
+    }
+    c.header("Cache-Control", "no-store");
+    return c.json({ id: row.id, plaintextToken });
   });
 
   app.patch("/tokens/:id", async (c) => {

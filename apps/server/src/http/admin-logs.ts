@@ -96,7 +96,7 @@ export function createAdminLogsAndSettingsRoutes(container: AppContainer): Hono<
       return c.json(output);
     } catch (error) {
       if (error instanceof RouterError) {
-        return jsonError(c, error.status, error.code, error.message);
+        return jsonError(c, error.status, error.code, error.message, error.details);
       }
       return jsonError(
         c,

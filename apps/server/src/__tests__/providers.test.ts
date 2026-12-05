@@ -5,14 +5,11 @@ import { BochaAdapter } from "../providers/adapters/bocha.js";
 import { BraveAdapter } from "../providers/adapters/brave.js";
 import { DuckDuckGoAdapter } from "../providers/adapters/duckduckgo.js";
 import { ExaAdapter } from "../providers/adapters/exa.js";
-import { FirecrawlAdapter } from "../providers/adapters/firecrawl.js";
-import { JinaAdapter } from "../providers/adapters/jina.js";
-import { KagiAdapter } from "../providers/adapters/kagi.js";
 import { KeenableAdapter } from "../providers/adapters/keenable.js";
+import { LinkupAdapter } from "../providers/adapters/linkup.js";
 import { MetasoAdapter } from "../providers/adapters/metaso.js";
 import { ParallelAdapter } from "../providers/adapters/parallel.js";
-import { PerplexityAdapter } from "../providers/adapters/perplexity.js";
-import { SerpApiAdapter } from "../providers/adapters/serpapi.js";
+import { SearxngAdapter } from "../providers/adapters/searxng.js";
 import { SerperAdapter } from "../providers/adapters/serper.js";
 import { TavilyAdapter } from "../providers/adapters/tavily.js";
 import { ZhipuAdapter } from "../providers/adapters/zhipu.js";
@@ -72,16 +69,6 @@ describe("provider adapters", () => {
     expect(res.items[0]?.url).toBe("https://google.com/1");
   });
 
-  it("JinaAdapter parses data array", async () => {
-    const adapter = new JinaAdapter(
-      mockFetcher(200, {
-        data: [{ title: "J1", url: "https://jina.ai/1", description: "Desc" }]
-      })
-    );
-    const res = await adapter.search(SearchRequestSchema.parse({ query: "jina" }), ctx);
-    expect(res.items[0]?.snippet).toBe("Desc");
-  });
-
   it("BochaAdapter parses webPages.value", async () => {
     const adapter = new BochaAdapter(
       mockFetcher(200, {
@@ -109,7 +96,7 @@ describe("provider adapters", () => {
     }
   });
 
-  it("supports the 10 additional providers including keyless AnySearch and Keenable", async () => {
+  it("supports additional curated providers including keyless AnySearch, Keenable, Linkup, and SearXNG", async () => {
     const anonCtx = { timeoutMs: 5_000, signal: new AbortController().signal, requestId: "req-2" };
 
     const anyRes = await new AnySearchAdapter(
@@ -132,25 +119,74 @@ describe("provider adapters", () => {
     ).search(SearchRequestSchema.parse({ query: "q" }), ctx);
     expect(braveRes.items[0]?.title).toBe("Br");
 
-    const firecrawlRes = await new FirecrawlAdapter(
-      mockFetcher(200, { success: true, data: { web: [{ title: "Fc", url: "https://fc.dev", description: "d" }] } })
-    ).search(SearchRequestSchema.parse({ query: "q" }), ctx);
-    expect(firecrawlRes.items[0]?.title).toBe("Fc");
+    let linkupBody: Record<string, unknown> | undefined;
+    const linkupRes = await new LinkupAdapter(async (req) => {
+      linkupBody = JSON.parse(req.body ?? "{}") as Record<string, unknown>;
+      return {
+        status: 200,
+        headers: {},
+        text: JSON.stringify({
+          results: [{ type: "text", name: "Lk", url: "https://lk.dev", content: "grounded" }]
+        })
+      };
+    }).search(
+      SearchRequestSchema.parse({
+        query: "llm",
+        freshness: "week",
+        includeDomains: ["github.com"],
+        excludeDomains: ["spam.dev"]
+      }),
+      ctx
+    );
+    expect(linkupRes.items[0]).toMatchObject({ title: "Lk", url: "https://lk.dev", snippet: "grounded" });
+    expect(linkupBody?.outputType).toBe("searchResults");
+    expect(linkupBody?.fromDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(linkupBody?.toDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(linkupBody?.includeDomains).toEqual(["github.com"]);
+    expect(linkupBody?.excludeDomains).toEqual(["spam.dev"]);
 
-    const pplxRes = await new PerplexityAdapter(
-      mockFetcher(200, { results: [{ title: "Px", url: "https://px.dev", snippet: "s" }] })
-    ).search(SearchRequestSchema.parse({ query: "q" }), ctx);
-    expect(pplxRes.items[0]?.title).toBe("Px");
-
-    const kagiRes = await new KagiAdapter(
-      mockFetcher(200, { data: { search: [{ title: "Kg", url: "https://kg.dev", snippet: "s" }] } })
-    ).search(SearchRequestSchema.parse({ query: "q" }), ctx);
-    expect(kagiRes.items[0]?.title).toBe("Kg");
-
-    const serpRes = await new SerpApiAdapter(
-      mockFetcher(200, { organic_results: [{ title: "Sa", link: "https://sa.dev", snippet: "s", position: 1 }] })
-    ).search(SearchRequestSchema.parse({ query: "q" }), ctx);
-    expect(serpRes.items[0]?.title).toBe("Sa");
+    const searxUrls: string[] = [];
+    const searxRes = await new SearxngAdapter(async (req) => {
+      searxUrls.push(req.url);
+      return {
+        status: 200,
+        headers: {},
+        text: JSON.stringify({
+          results: [
+            {
+              title: "Sx",
+              url: "https://sx.dev",
+              content: "meta result",
+              publishedDate: "2026-12-04T10:00:00Z",
+              score: 1.5
+            }
+          ]
+        })
+      };
+    }).search(
+      SearchRequestSchema.parse({
+        query: "release",
+        intent: "news",
+        language: "zh",
+        freshness: "month",
+        includeDomains: ["a.dev", "b.dev"],
+        excludeDomains: ["c.dev"]
+      }),
+      anonCtx
+    );
+    expect(searxRes.items[0]).toMatchObject({
+      title: "Sx",
+      url: "https://sx.dev",
+      snippet: "meta result",
+      publishedAt: "2026-12-04T10:00:00Z",
+      score: 1.5
+    });
+    const parsedSearxUrl = new URL(searxUrls[0]!);
+    expect(parsedSearxUrl.searchParams.get("format")).toBe("json");
+    expect(parsedSearxUrl.searchParams.get("categories")).toBe("news");
+    expect(parsedSearxUrl.searchParams.get("language")).toBe("zh");
+    expect(parsedSearxUrl.searchParams.get("time_range")).toBe("month");
+    expect(parsedSearxUrl.searchParams.get("q")).toBe("release (site:a.dev OR site:b.dev) -site:c.dev");
 
     const metasoRes = await new MetasoAdapter(
       mockFetcher(200, { webpages: [{ title: "Mt", url: "https://mt.dev", snippet: "s" }] })

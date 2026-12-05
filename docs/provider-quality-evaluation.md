@@ -23,7 +23,7 @@
 > **数据来源**：2026-12-02 对线上 SearchHub MCP 实例（`https://search.example.com/mcp`）执行 5 轮在线实测（第 1 轮 10 个核心开发场景 + 第 2 轮 8 个通用开发场景 + 第 3 轮 5 个实时场景 + 第 4 轮边界/复合过滤 + 第 5 轮抓取）。  
 > **注**：下文耗时与 Token 为优化代码合入前的实测基线；后续回归测试应在同一表格追加或更新最新基线。
 
-### 2.1 已实测渠道（6 / 16）
+### 2.1 已实测渠道（6 / 13）
 
 | 渠道 | 访问模式 / Key | 实测均耗时 (R1 / R2) | P95 (R1 / R2) | 5 条均 Token (优化前) | 速度 | Token 效率 | 官方文档 | 报错 / Issue | 中文技术 | 时效性 | 过滤合规 | 稳定性 | 综合定位 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -34,22 +34,19 @@
 | **`parallel`** | Keyless MCP (`optional`) | — / ~1,200–1,400 ms *(R2 并入)* | — | 中偏高 | 3.5 | 3.0 | 4.0 | 3.8 | — | 2.0 *(无 freshness)* | 1.0 *(无过滤器)* | 4.5 | **无过滤通用并行补充源**（在 R2 `parallel` 融合中提升了官方命中） |
 | **`duckduckgo`** | HTML SERP (`optional`) | 904 ms / — | 1,064 ms / — | ~763 | 4.0 | 4.0 | 3.0 | 2.0 | 2.5 | 1.5 | 2.0 *(多域名已修复)* | 2.0 *(易反爬失败)* | **零 Key 最终兜底（`priority=900`）** |
 
-### 2.2 待实测渠道（10 / 16）
+### 2.2 待实测渠道（7 / 13，已精简冗余渠道并引入 Linkup / SearXNG）
 
-以下渠道已完成适配器实现与离线单测（`simulated`），尚未在当前线上环境中配置 Key 或完成多场景实测。后续启用验证后请按同样维度补全数据：
+以下渠道已完成适配器实现与离线单测（`simulated`），尚未在当前线上环境中配置 Key / 自建实例或完成多场景实测。此前冗余或低性价比的 `serpapi`、`kagi`、`perplexity`、`firecrawl`、`jina` 已从目录中精简移除。后续启用验证后请按同样维度补全数据：
 
-| 渠道 ID | 定位与已知特性（代码级） | 支持过滤器 | 拟验证重点场景 | 状态 |
+| 渠道 ID | 定位与已知特性（代码级 & 公开免费额度参考） | 支持过滤器 | 拟验证重点场景 | 状态 |
 | :--- | :--- | :--- | :--- | :---: |
-| `bocha` | 中文网页搜索，支持 `freshness` | `freshness` | 中文工程排错、中文实时资讯 | 待实测 |
-| `metaso` | 秘塔中文搜索 | 见适配器元数据 | 中文技术文档与中文问答质量 | 待实测 |
-| `zhipu` | 智谱 Web Search | 见适配器元数据 | 中文实时资讯与开发知识 | 待实测 |
-| `brave` | 独立索引，支持语言/地区/时效 | `language`, `region`, `freshness` | 英文文档、独立索引多样性、实时搜索 | 待实测 |
-| `serper` | Google SERP API | `language`, `region`, `freshness` | 精准报错栈、StackOverflow/官方中文文档 | 待实测 |
-| `serpapi` | 多引擎 SERP 聚合 | `language`, `region`, `freshness` | 兜底 Google SERP 对照 | 待实测 |
-| `jina` | Jina Search (`s.jina.ai`) | 见适配器元数据 | Markdown 原生摘要与技术文档 | 待实测 |
-| `firecrawl` | 搜索 + 正文提取一体 | 见适配器元数据 | 需要深读正文的技术文档场景 | 待实测 |
-| `perplexity` | AI 搜索结果接口 | 见适配器元数据 | 复杂架构对比与高浓缩答案 | 待实测 |
-| `kagi` | 高质量无广告索引 | 见适配器元数据 | 抗 SEO 农场能力与博客技术检索 | 待实测 |
+| `linkup` | **新增**：AI Agent 事实溯源检索（公开免费额度约 4,000 次，支持日期区间） | `freshness`, `includeDomains`, `excludeDomains` | 事实核验、新闻时效、`Exa`/`Tavily` 停用后主力补位 | 待实测 |
+| `bocha` | 中文网页/新闻搜索（国内直连低延迟，新用户送测试额度） | `freshness` | 中文工程排错、中文实时资讯主力 | 待实测 |
+| `serper` | Google SERP API（一次性送 2,500 次免绑卡，约 $0.3–$1/千次） | `language`, `region`, `freshness`, `includeDomains`, `excludeDomains` | 精准报错栈、StackOverflow/官方中文文档 | 待实测 |
+| `brave` | 独立索引（每月赠送 $5 免费额度，约 1k–2k 次） | `language`, `region`, `freshness` | 英文文档、独立索引多样性、实时搜索 | 待实测 |
+| `zhipu` | 智谱 Web Search（¥0.01–¥0.03/次，Coding 套餐常附带额度） | `freshness` | 中文实时资讯与开发知识 | 待实测 |
+| `metaso` | 秘塔中文搜索（注册送 5,000 积分） | 无过滤器 | 中文技术文档与百科解析 | 待实测 |
+| `searxng` | **新增**：自托管/自定义 SearXNG JSON 元搜索（需在后台配置 `baseUrl`） | `language`, `freshness`, `includeDomains`, `excludeDomains` | 零第三方按次计费的全面过滤器自建补位 | 待实测 |
 
 ---
 
@@ -170,6 +167,23 @@ pnpm exec tsx scripts/test-search-real.ts --cases docs/benchmark-cases.json
 ---
 
 ## 七、质量基线与回归变更日志（Changelog）
+
+### 2026-12-05 (B) — 渠道目录精简调优与高性价比补位（16 → 13 渠道）
+
+- **精简低性价比/冗余渠道（5 个）**：移除 `serpapi`（与 `serper` 重叠且更贵）、`kagi`（无长期免费额度）、`perplexity`（重合成非原始检索）、`firecrawl` / `jina`（搜索非核心优势，正文抓取代由内置 SSRF Readability+Turndown 承担）。
+- **新增高价值补位渠道（2 个）**：
+  1. [linkup.ts](../apps/server/src/providers/adapters/linkup.ts)（`linkup`）：支持 `freshness`（映射 `fromDate`/`toDate`）、`includeDomains`/`excludeDomains` 与 `news_search`，免费额度高、适合替代停用的 `exa`/`tavily` 承担时效与事实溯源。
+  2. [searxng.ts](../apps/server/src/providers/adapters/searxng.ts)（`searxng`）：支持 `format=json` 元搜索，覆盖 `language`/`freshness`/`includeDomains`/`excludeDomains` 与 `news`/`academic`，配置自建实例 `baseUrl` 即可零按次费用补齐完整过滤器。
+- **优先级与权重分层（[container.ts](../apps/server/src/app/container.ts) & `data/searchhub.db`）**：`keenable`(p=90,w=2) → `parallel`(p=95,w=2) → `exa`/`linkup`(p=100,w=2)、`tavily`(p=100,w=1) → `bocha`/`brave`/`serper`(p=105,w=2) → `zhipu`(p=110,w=1) → `metaso`/`searxng`(p=115,w=1) → `anysearch`(p=120,w=1) → `duckduckgo`(p=900,w=1)。
+
+### 2026-12-05 — 失败诊断透明化、过滤降级与 Fetch 分页/元信息增强
+
+- **触发场景**：模拟停用主力付费渠道（`exa` / `tavily`）并传 `intent="news"` + `freshness="month"` 时，发现路由因 `freshness` 硬过滤淘汰无过滤器的免费渠道（`keenable` / `anysearch` / `parallel`）且全败时丢弃 `attempts` 诊断信息，`get_provider_status` 携带全量 `metadata` 过重，且 `fetch_url`/`fetch_many` 缺少 `offset` 分页与 `publishedAt`。
+- **已合入优化**：
+  1. [router.ts](../apps/server/src/router/router.ts) 与 [search-service.ts](../apps/server/src/app/search-service.ts)：`RouterError` 附带 `attempts`、`skippedByFilters` 与 `hint`（并写入 `search_logs.attemptsJson`）；非 `strictFilters` 下在所有 `freshness` 渠道不可用或全败时自动降级到无 `freshness` 渠道执行，并在响应 `ignoredFilters` 中显式声明。
+  2. [search-service.ts](../apps/server/src/app/search-service.ts) 与 [mcp/server.ts](../apps/server/src/mcp/server.ts)：精简 `get_provider_status`（移除重复 `metadata`，新增 `summary.usable`/`unusable` 与逐渠道 `usable`/`reason`）；MCP 工具错误返回结构化 `attempts`/`errorCode`/`hint` 并补充通用失败/过滤/分页说明。
+  3. [ssrf.ts](../apps/server/src/security/ssrf.ts) 与 [core/types.ts](../apps/server/src/core/types.ts)：新增 `FetchError`（区分 `timeout`/`dns_error`/`tls_error`/`http_error`/`ssrf_blocked` 等），支持 `offset`/`totalLength`/`nextOffset` 分页与全文缓存复用，提取网页 `publishedAt` 并清理无 `alt` 图片占位噪音，`fetch_many` 上限放宽至 10（并发上限 5）。
+  4. [circuit.ts](../apps/server/src/router/circuit.ts)、[router.ts](../apps/server/src/router/router.ts) 与 [mcp/server.ts](../apps/server/src/mcp/server.ts)（基于真实 `flash` 子 Agent 禁用 `exa`/`tavily` 复测发现）：将 `freshness` 降级改为按 `autoMaxProviders`/`parallelMaxProviders` 并发融合（一次同时带上 `keenable + parallel`）；为 `credentialMode: "optional"` 的匿名调用增加 `quota_exhausted`（5 分钟直接冷却）与连续 `rate_limited` 熔断；`get_provider_status` 进一步移除 `capabilities`/`supportedFilters` 减少 ~70% Token；MCP `search_web` 新增可选 `maxSnippetChars`、`search_many` 默认启用 `maxSnippetChars=500` 防止批量查询响应膨胀。
 
 ### 2026-12-02 (B) — 真实 Agent Harness 会话提取、双桶分类与内联操作符优化
 

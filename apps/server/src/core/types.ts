@@ -51,7 +51,8 @@ export const SearchRequestSchema = z
     freshness: FreshnessSchema.optional(),
     includeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
     excludeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
-    includeContent: z.boolean().default(false)
+    includeContent: z.boolean().default(false),
+    strictFilters: z.boolean().default(false)
   })
   .strict();
 
@@ -60,7 +61,8 @@ export type SearchRequest = z.infer<typeof SearchRequestSchema>;
 export const FetchRequestSchema = z
   .object({
     url: z.url(),
-    maxCharacters: z.number().int().min(200).max(100_000).default(12_000)
+    maxCharacters: z.number().int().min(200).max(100_000).default(12_000),
+    offset: z.number().int().min(0).max(500_000).default(0)
   })
   .strict();
 
@@ -138,14 +140,19 @@ export interface SearchResponse {
   readonly deduplicatedCount: number;
   readonly cacheHit: boolean;
   readonly latencyMs: number;
+  readonly ignoredFilters?: readonly string[];
   readonly attempts: readonly AttemptRecord[];
 }
 
 export interface FetchResponse {
   readonly url: string;
   readonly title?: string;
+  readonly publishedAt?: string;
   readonly content: string;
+  readonly offset: number;
+  readonly totalLength: number;
   readonly truncated: boolean;
+  readonly nextOffset: number | null;
   readonly fetchedAt: string;
   readonly cacheHit: boolean;
 }
