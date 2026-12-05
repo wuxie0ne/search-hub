@@ -3,8 +3,7 @@ updates:
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
     groups:
       workspace-dependencies:
         patterns: ["*"]
@@ -12,18 +11,20 @@ updates:
       # vue-tsc@3.3.14 still resolves typescript/lib/tsc, which TypeScript 7 removed
       - dependency-name: typescript
         versions: [">=7.0.0"]
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       actions:
         patterns: ["*"]
+    open-pull-requests-limit: 1
   - package-ecosystem: docker
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       container-images:
         patterns: ["*"]
+    open-pull-requests-limit: 1

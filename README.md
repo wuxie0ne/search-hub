@@ -1,56 +1,81 @@
 # SearchHub
 
-SearchHub is a self-hosted search gateway and MCP server. It gives agents one search interface while the server manages provider adapters, encrypted credentials, process-local Key Pool coordination, routing, cache, quality metrics, and an operations console.
+SearchHub is a self-hosted AI search gateway and MCP server. It exposes one unified REST + MCP search and page-reading interface for agents while managing 13 curated provider adapters, encrypted Key Pool credentials, automatic keyed-to-anonymous fallback, intent-aware routing, TTL caching, and a Vue 3 + Tailwind CSS v4 operations console.
 
 ## Current implementation
 
-- Modular TypeScript monorepo on Node.js 24, with `mise` pinning Node.js and pnpm.
-- Hono REST API and official MCP TypeScript SDK server.
-- Streamable HTTP MCP transport with Bearer authentication and session isolation, plus stdio transport.
-- Six MCP tools, six prompts, four static resources, and a provider-capability resource template.
-- A 26-provider catalog with adapters for all target channels. REST and hosted MCP protocol paths have deterministic request/response fixtures; channels remain `simulated` until an operator completes real credential or documented keyless verification.
-- SQLite schema with WAL, foreign keys, bounded lock waits, and forward-only startup migrations.
-- Process-local RPM, concurrency, leases, cooldown, circuit breaker, search cache, and rate limits for a single-instance deployment.
-- AES-256-GCM provider credential and recoverable Agent-token storage, Argon2id administrator passwords, hashed token authentication material, CSRF checks, login lockout, and audit logging.
-- Auto, Fallback, Parallel, and Single routing with capability matching, explicit-filter errors, URL normalization, deduplication, and RRF ranking.
-- Vue 3 operations console for providers, credentials, search comparison, monitoring, tokens, history, settings, and audit logs.
-- Cross-provider Key Pool listing with search, status filtering, sortable usage and quota columns, administrator-only key reveal/copy actions, and key-only credential creation with safe defaults.
-- SSRF-resistant public URL fetching and provider HTTP transport with DNS resolution, private-address checks, pinned connections, redirect validation, size limits, and timeouts.
-
-Adapters without mock tests are explicitly `planned`. Mock-tested adapters are `simulated`. An adapter is promoted to `live_verified` only after an operator runs it with a real provider credential or documented keyless mode and records the verification.
+- **Pragmatic TypeScript monolith** on Node.js 24 (`apps/server` + `apps/web`), with `mise` pinning Node.js (`24.22.3`) and `pnpm` (`12.18.0`).
+- **Hono REST + Admin API and official `@modelcontextprotocol/sdk` server** supporting Streamable HTTP (`/mcp`, Bearer authentication + session isolation) and `stdio` transport.
+- **Six MCP tools** with context-aware response budgets and paginated page reading:
+  - `search_web` (defaults: `maxResults: 5`, `maxSnippetChars: 700`)
+  - `search_many` (up to 5 queries, defaults: `maxSnippetChars: 500`, `maxTotalSnippetChars: 8000`)
+  - `fetch_url` (SSRF-safe HTML-to-Markdown via Readability + Turndown, paginated via `offset` / `totalLength` / `nextOffset`)
+  - `fetch_many` (up to 10 URLs, concurrency cap 5, default `maxTotalCharacters: 16000`)
+  - `get_capabilities`, `get_provider_status`
+- **13 curated providers**: `keenable`, `parallel`, `exa`, `tavily`, `linkup`, `serper`, `brave`, `bocha`, `zhipu`, `metaso`, `searxng`, `anysearch`, and `duckduckgo`. Six providers (`keenable`, `parallel`, `exa`, `searxng`, `anysearch`, `duckduckgo`) declare `credentialMode: "optional"`, supporting keyless/anonymous execution, standalone anonymous testing, and automatic keyed-to-anonymous fallback with mode-specific `anonymousSupportedFilters`.
+- **Routing, freshness, and reliability**:
+  - `auto` (intent-aware hedged soft-timeout + fallback cascade), `fallback`, `parallel` (weighted RRF + domain diversity cap), and `single`.
+  - Best-effort filter relaxation with `ignoredFilters`, or `strictFilters: true` (hard-drops known expired items and reports `unverifiedFreshnessCount`).
+  - Process-local Key Pool (concurrency, RPM, quota, cooldowns), circuit breaker, and case-preserving TTL search cache (auto-invalidated on route or policy updates).
+- **Security & unified quota accounting**:
+  - SQLite (Drizzle ORM, WAL, foreign keys, idempotent DDL), AES-256-GCM provider credentials, Argon2id admin passwords, and SHA-256 token lookup alongside AES-256-GCM encrypted token copies for on-demand admin re-copy (`GET /api/admin/v1/tokens/:id/secret` with `Cache-Control: no-store`).
+  - REST and MCP account search quota per accepted logical query (`search_many` / `fetch_many` reserve batch counts upfront), while handshakes, tool discovery, `get_capabilities`, and `get_provider_status` use lightweight RPM limiting only.
+  - SSRF-safe public HTTP transport and page fetching with DNS resolution, private-address checks, pinned connections, redirect validation, size limits, and timeouts.
+- **Operations console (`apps/web`)**: Vue 3 + Tailwind CSS v4 + Pinia + Vue Router with Light/Dark theme toggle — Overview & Integration Snippets, Providers & Key Pool Drawer, Search Workbench with Execution Trace, API Tokens, Request Logs with Attempt Drawer, and Settings.
 
 ## Quick start
 
+### Local development (`mise`)
+
 ```bash
-mise install
+mise run bootstrap
 mise run env:init
-pnpm install --frozen-lockfile
-pnpm --filter @searchhub/web build
-mise exec -- pnpm --filter @searchhub/server start
-```
-
-Open `http://localhost:8080`. Use the initial administrator password printed by `mise run env:init`. The script creates `.env` with mode `0600`; it is ignored by Git.
-
-For development with Vite:
-
-```bash
 mise run dev
 ```
 
-The production Compose stack:
+To build the web console and run the server in production mode locally:
 
 ```bash
-docker compose up --build -d
+mise run prod
 ```
+
+Open `http://localhost:8080` (or `http://localhost:5173` during `mise run dev`). Use the initial administrator password printed by `mise run env:init`. The script creates `.env` with mode `0600`; it is ignored by Git.
+
+### Docker Compose (Production & Development)
+
+1. **Initialize `.env` and match host UID/GID permissions**
+
+   Generate `.env` if you have not already (`mise run env:init` or `node scripts/generate-env.mjs`), then set `SEARCHHUB_UID` and `SEARCHHUB_GID` in `.env` to match your host user so the container has write access to `./data`, `./logs`, and `./backups` (avoiding `SQLITE_READONLY` errors):
+
+   ```bash
+   SEARCHHUB_UID=$(id -u)
+   SEARCHHUB_GID=$(id -g)
+   ```
+
+2. **Production build & run (BuildKit-cached)**
+
+   ```bash
+   DOCKER_BUILDKIT=1 docker compose up -d --build
+   ```
+
+   The multi-stage `Dockerfile` uses BuildKit cache mounts (`id=searchhub-pnpm-store`) for the pnpm store so incremental rebuilds avoid re-downloading workspace dependencies. The container runs as `SEARCHHUB_UID:SEARCHHUB_GID`, exposes `${HTTP_PORT:-8080}:8080`, and passes its healthcheck via `/health/ready`.
+
+3. **Development hot-reload (`docker-compose.dev.yml`)**
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+   ```
+
+   `docker-compose.dev.yml` mounts `./apps/server/src` and `./apps/web/dist` read-only and starts the server with `tsx watch`, so backend edits reload automatically without rebuilding the image. When changing frontend files under `apps/web/src`, run `pnpm --filter @searchhub/web build` on the host (or use `mise run dev` for Vite HMR).
 
 Read [operations](docs/operations.md) before exposing SearchHub to the internet.
 
 ## Create an Agent token
 
 1. Sign in as administrator.
-2. Open **API Tokens** and choose scopes, provider allowlists, rate limits, expiry, and a name.
-3. The token is stored encrypted for administrator-only reveal and copy. Authentication continues to use its SHA-256 hash.
-4. Configure the Agent using the templates under `integrations/`.
+2. Open **API Tokens** and create a token with scopes, provider allowlists, rate limits, and optional expiry.
+3. The token can be re-copied on demand by administrators (backed by AES-256-GCM encryption; API/MCP authentication verifies its SHA-256 hash).
+4. Configure your agent using the copy-ready snippets on the **Overview** page (Codex, Claude Code, generic Streamable HTTP, local `stdio`, and REST) or the templates under `integrations/`.
 
 REST example:
 
@@ -61,34 +86,36 @@ curl -H "Authorization: Bearer $SEARCHHUB_TOKEN" \
   http://localhost:8080/api/v1/search
 ```
 
-MCP endpoint: `http://localhost:8080/mcp` (use HTTPS outside localhost). Durable state lives in the bind-mounted SQLite file `data/searchhub.db`; the production Compose stack runs the SearchHub application as its only service.
-
-The overview page includes the live MCP endpoint and copy-ready Codex, Claude Code, generic Streamable HTTP, local stdio, and REST examples.
+MCP endpoint: `http://localhost:8080/mcp` (use HTTPS outside localhost). Durable state lives in the bind-mounted SQLite file `data/searchhub.db`; the Compose stack runs SearchHub as a single self-contained service.
 
 ## Repository layout
 
 ```text
-apps/server       REST, Admin API, MCP, application bootstrap
-apps/web          Vue 3 operations console
-packages/*        Contracts and independently tested gateway modules
-migrations/       Forward-only SQLite migrations
-integrations/     Agent configuration and instruction templates
-docs/             Architecture, development, security, and operations guides
-tests/            Cross-package smoke tests and fixtures
+apps/server    Hono REST/Admin API, MCP server, Key Pool, router, SSRF fetcher, Drizzle SQLite DB
+apps/web       Vue 3 + Tailwind CSS v4 operations console
+docs/          Architecture, operations, MCP, provider guide, benchmark corpus & evaluation
+scripts/       Env generation, DB backups, benchmark extraction, live quality checks
+integrations/  Agent configuration templates
+deploy/        Deployment manifests and templates
 ```
 
-See [architecture](docs/architecture.md), [development plan](docs/development-plan.md), [provider guide](docs/provider-development.md), [provider status](docs/provider-status.md), and [MCP integration](docs/mcp.md).
+See [architecture](docs/architecture.md), [operations](docs/operations.md), [MCP integration](docs/mcp.md), [provider guide](docs/provider-development.md), [provider status](docs/provider-status.md), [provider quality evaluation](docs/provider-quality-evaluation.md), and [security](docs/security.md).
 
 ## Verification
 
 ```bash
-mise exec -- pnpm -r typecheck
+pnpm typecheck
 pnpm test:unit
 pnpm --filter @searchhub/web build
 ```
 
-Real provider verification is intentionally separate from CI and requires operator-supplied keys.
+Optional local live search benchmark against keys configured in `data/searchhub.db` (separate from CI):
+
+```bash
+pnpm exec tsx scripts/test-search-real.ts
+pnpm exec tsx scripts/test-search-real.ts --cases docs/benchmark-cases.json
+```
 
 ## License and references
 
-This implementation is original SearchHub code. The public reference projects informed requirements and architectural comparisons only. Their licenses and attribution are recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+This implementation is original SearchHub code. Public reference projects informed requirements and architectural comparisons only; their licenses and attribution are recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
