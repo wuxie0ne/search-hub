@@ -58,49 +58,104 @@ export async function authenticateApiToken(
   };
 }
 
+export type TokenLimitResult =
+  | { allowed: true }
+  | { allowed: false; code: string; message: string; retryAfterSec?: number };
+
 export function enforceTokenLimits(
   container: AppContainer,
-  principal: TokenPrincipal
-): { allowed: true } | { allowed: false; code: string; message: string; retryAfterSec?: number } {
+  principal: TokenPrincipal,
+  cost = 1
+): TokenLimitResult {
+  const now = Date.now();
+  const safeCost = Math.max(1, cost);
+  const checks: Array<{
+    ns: string;
+    limit: number;
+    windowMs: number;
+    code: string;
+    message: string;
+    withRetryAfter?: boolean;
+  }> = [];
+
   if (principal.rpmLimit) {
-    const res = container.rateLimiter.consume("token-rpm", principal.id, principal.rpmLimit, 60_000);
+    checks.push({
+      ns: "token-rpm",
+      limit: principal.rpmLimit,
+      windowMs: 60_000,
+      code: "rate_limited",
+      message: "Token RPM limit exceeded",
+      withRetryAfter: true
+    });
+  }
+  if (principal.dailyLimit) {
+    checks.push({
+      ns: "token-daily",
+      limit: principal.dailyLimit,
+      windowMs: 86_400_000,
+      code: "daily_limit",
+      message: "Token daily limit exceeded"
+    });
+  }
+  if (principal.monthlyLimit) {
+    checks.push({
+      ns: "token-monthly",
+      limit: principal.monthlyLimit,
+      windowMs: 30 * 86_400_000,
+      code: "monthly_limit",
+      message: "Token monthly limit exceeded"
+    });
+  }
+
+  for (const item of checks) {
+    const res = container.rateLimiter.canConsume(
+      item.ns,
+      principal.id,
+      item.limit,
+      item.windowMs,
+      now,
+      safeCost
+    );
     if (!res.allowed) {
       return {
         allowed: false,
-        code: "rate_limited",
-        message: "Token RPM limit exceeded",
-        retryAfterSec: Math.max(1, Math.ceil((res.resetAt - Date.now()) / 1_000))
+        code: item.code,
+        message: item.message,
+        ...(item.withRetryAfter
+          ? { retryAfterSec: Math.max(1, Math.ceil((res.resetAt - now) / 1_000)) }
+          : {})
       };
     }
   }
-  if (principal.dailyLimit) {
-    const res = container.rateLimiter.consume(
-      "token-daily",
-      principal.id,
-      principal.dailyLimit,
-      86_400_000
-    );
-    if (!res.allowed) {
-      return { allowed: false, code: "daily_limit", message: "Token daily limit exceeded" };
-    }
+
+  for (const item of checks) {
+    container.rateLimiter.consume(item.ns, principal.id, item.limit, item.windowMs, now, safeCost);
   }
-  if (principal.monthlyLimit) {
-    const res = container.rateLimiter.consume(
-      "token-monthly",
-      principal.id,
-      principal.monthlyLimit,
-      30 * 86_400_000
-    );
-    if (!res.allowed) {
-      return { allowed: false, code: "monthly_limit", message: "Token monthly limit exceeded" };
-    }
+  return { allowed: true };
+}
+
+export function enforceLightweightRateLimit(
+  container: AppContainer,
+  principal: TokenPrincipal
+): TokenLimitResult {
+  const now = Date.now();
+  const limit = Math.max((principal.rpmLimit ?? 120) * 3, 120);
+  const res = container.rateLimiter.consume("token-meta-rpm", principal.id, limit, 60_000, now, 1);
+  if (!res.allowed) {
+    return {
+      allowed: false,
+      code: "rate_limited",
+      message: "Token metadata rate limit exceeded",
+      retryAfterSec: Math.max(1, Math.ceil((res.resetAt - now) / 1_000))
+    };
   }
   return { allowed: true };
 }
 
 export function requireTokenScope(
   container: AppContainer,
-  scope: ApiScope
+  scope: ApiScope,
+  options?: { skipQuota?: boolean }
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const principal = await authenticateApiToken(container, c.req.header("authorization"));
@@ -113,7 +168,9 @@ export function requireTokenScope(
         403
       );
     }
-    const limitCheck = enforceTokenLimits(container, principal);
+    const limitCheck = options?.skipQuota
+      ? enforceLightweightRateLimit(container, principal)
+      : enforceTokenLimits(container, principal, 1);
     if (!limitCheck.allowed) {
       if (limitCheck.retryAfterSec) c.header("Retry-After", String(limitCheck.retryAfterSec));
       return c.json({ error: { code: limitCheck.code, message: limitCheck.message } }, 429);

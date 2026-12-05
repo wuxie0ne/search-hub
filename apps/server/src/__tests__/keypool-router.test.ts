@@ -945,4 +945,57 @@ describe("SearchRouter & CircuitBreaker", () => {
       sqlite.close();
     }
   });
+
+  it("preserves query case in cache keys and invalidates cache on updateRoutes/updatePolicy", async () => {
+    const cache = new TtlCache(50);
+    let calls = 0;
+    const makeRoute = (label: string): ProviderRoute => ({
+      metadata: keenableMetadata,
+      enabled: true,
+      priority: 90,
+      weight: 2,
+      timeoutMs: 5_000,
+      async execute(input) {
+        calls += 1;
+        return {
+          output: {
+            items: [{ title: `${label}:${input.query}`, url: `https://k.dev/${calls}`, snippet: "ok" }],
+            rawCount: 1
+          }
+        };
+      }
+    });
+
+    const router = new SearchRouter([makeRoute("v1")], { circuit: new CircuitBreaker(), cache });
+    const upper = await router.search(SearchRequestSchema.parse({ query: "NodeJS Error" }), {
+      requestId: "c1"
+    });
+    const lower = await router.search(SearchRequestSchema.parse({ query: "nodejs error" }), {
+      requestId: "c2"
+    });
+    expect(upper.cacheHit).toBe(false);
+    expect(lower.cacheHit).toBe(false);
+    expect(calls).toBe(2);
+
+    const hit = await router.search(SearchRequestSchema.parse({ query: "NodeJS   Error" }), {
+      requestId: "c3"
+    });
+    expect(hit.cacheHit).toBe(true);
+    expect(calls).toBe(2);
+
+    router.updateRoutes([makeRoute("v2")]);
+    const afterRouteUpdate = await router.search(
+      SearchRequestSchema.parse({ query: "NodeJS Error" }),
+      { requestId: "c4" }
+    );
+    expect(afterRouteUpdate.cacheHit).toBe(false);
+    expect(afterRouteUpdate.results[0]?.title).toBe("v2:NodeJS Error");
+
+    router.updatePolicy({ autoMaxProviders: 1 });
+    const afterPolicyUpdate = await router.search(
+      SearchRequestSchema.parse({ query: "NodeJS Error" }),
+      { requestId: "c5" }
+    );
+    expect(afterPolicyUpdate.cacheHit).toBe(false);
+  });
 });

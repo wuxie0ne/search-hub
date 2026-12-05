@@ -7,6 +7,7 @@ import {
   summarizeProviderStatus,
   type SearchService
 } from "../app/search-service.js";
+import type { TokenLimitResult, TokenPrincipal } from "../http/middleware.js";
 import { truncateSnippet } from "../core/normalizer.js";
 import {
   FreshnessSchema,
@@ -120,6 +121,25 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+export type McpQuotaEnforcer = (principal: TokenPrincipal, cost: number) => TokenLimitResult;
+
+function checkMcpQuota(
+  extra: AuthExtra,
+  enforceQuota: McpQuotaEnforcer | undefined,
+  cost: number
+): CallToolResult | null {
+  if (!enforceQuota) return null;
+  const principal = extra.authInfo?.extra?.principal as TokenPrincipal | undefined;
+  if (!principal) return null;
+  const res = enforceQuota(principal, cost);
+  if (res.allowed) return null;
+  return errorResult({
+    error: res.message,
+    errorCode: res.code,
+    ...(res.retryAfterSec !== undefined ? { retryAfterSec: res.retryAfterSec } : {})
+  });
+}
+
 export function formatMcpSearchResponse(
   res: SearchResponse,
   verbose: boolean,
@@ -144,11 +164,17 @@ export function formatMcpSearchResponse(
     cacheHit: res.cacheHit,
     latencyMs: res.latencyMs,
     ...(res.ignoredFilters?.length ? { ignoredFilters: res.ignoredFilters } : {}),
+    ...(res.unverifiedFreshnessCount !== undefined
+      ? { unverifiedFreshnessCount: res.unverifiedFreshnessCount }
+      : {}),
     results: applySnippetCap(res.results.map(({ normalizedUrl: _ignored, ...rest }) => rest))
   };
 }
 
-export function createMcpServer(searchService: SearchService): McpServer {
+export function createMcpServer(
+  searchService: SearchService,
+  enforceQuota?: McpQuotaEnforcer
+): McpServer {
   const server = new McpServer(
     { name: "searchhub", version: "0.2.0" },
     {
@@ -176,7 +202,7 @@ export function createMcpServer(searchService: SearchService): McpServer {
         excludeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
         includeContent: z.boolean().default(false),
         strictFilters: z.boolean().default(false),
-        maxSnippetChars: z.number().int().min(100).max(2_000).optional(),
+        maxSnippetChars: z.number().int().min(100).max(2_000).default(700),
         verbose: z.boolean().default(false)
       },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
@@ -184,6 +210,8 @@ export function createMcpServer(searchService: SearchService): McpServer {
     async (params, extra) => {
       const authExtra = extra as unknown as AuthExtra;
       requireScope(authExtra, "search:read");
+      const quotaErr = checkMcpQuota(authExtra, enforceQuota, 1);
+      if (quotaErr) return quotaErr;
       const access = accessFromExtra(authExtra);
       const { verbose, maxSnippetChars, ...searchParams } = params;
       const req = SearchRequestSchema.parse(searchParams);
@@ -201,7 +229,7 @@ export function createMcpServer(searchService: SearchService): McpServer {
     {
       title: "Search multiple queries",
       description:
-        "Run 1 to 5 independent search queries concurrently. Uses a compact snippet budget (maxSnippetChars=500 by default) for batch context efficiency; filters are best-effort unless strictFilters=true.",
+        "Run 1 to 5 independent search queries concurrently. Uses per-item (maxSnippetChars=500) and total response snippet budgets (maxTotalSnippetChars=8000) for batch context efficiency; filters are best-effort unless strictFilters=true.",
       inputSchema: {
         queries: z.array(z.string().trim().min(1).max(2_000)).min(1).max(5),
         strategy: SearchStrategySchema.default("auto"),
@@ -216,6 +244,7 @@ export function createMcpServer(searchService: SearchService): McpServer {
         includeContent: z.boolean().default(false),
         strictFilters: z.boolean().default(false),
         maxSnippetChars: z.number().int().min(100).max(2_000).default(500),
+        maxTotalSnippetChars: z.number().int().min(500).max(30_000).default(8_000),
         verbose: z.boolean().default(false)
       },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
@@ -223,8 +252,10 @@ export function createMcpServer(searchService: SearchService): McpServer {
     async (params, extra) => {
       const authExtra = extra as unknown as AuthExtra;
       requireScope(authExtra, "search:read");
+      const quotaErr = checkMcpQuota(authExtra, enforceQuota, params.queries.length);
+      if (quotaErr) return quotaErr;
       const access = accessFromExtra(authExtra);
-      const results = await Promise.all(
+      const outcomes = await Promise.all(
         params.queries.map(async (query, i) => {
           const req = SearchRequestSchema.parse({
             query,
@@ -247,13 +278,26 @@ export function createMcpServer(searchService: SearchService): McpServer {
               authExtra.signal,
               access
             );
-            return formatMcpSearchResponse(out, params.verbose, params.maxSnippetChars);
+            return { ok: true as const, out };
           } catch (error) {
-            return formatRouterError(error, query);
+            return { ok: false as const, error: formatRouterError(error, query) };
           }
         })
       );
-      return jsonResult({ searches: results });
+      const totalItems = outcomes.reduce(
+        (sum, entry) => sum + (entry.ok ? entry.out.results.length : 0),
+        0
+      );
+      const effectivePerItem = Math.min(
+        params.maxSnippetChars,
+        Math.max(120, Math.floor(params.maxTotalSnippetChars / Math.max(1, totalItems)))
+      );
+      const searches = outcomes.map((entry) =>
+        entry.ok
+          ? formatMcpSearchResponse(entry.out, params.verbose, effectivePerItem)
+          : entry.error
+      );
+      return jsonResult({ searches });
     }
   );
 
@@ -273,6 +317,8 @@ export function createMcpServer(searchService: SearchService): McpServer {
     async (params, extra) => {
       const authExtra = extra as unknown as AuthExtra;
       requireScope(authExtra, "fetch:read");
+      const quotaErr = checkMcpQuota(authExtra, enforceQuota, 1);
+      if (quotaErr) return quotaErr;
       try {
         const out = await searchService.fetch(
           params.url,
@@ -292,10 +338,11 @@ export function createMcpServer(searchService: SearchService): McpServer {
     {
       title: "Fetch multiple public URLs",
       description:
-        "Fetch 1 to 10 public URLs concurrently (internal concurrency cap: 5). Ideal as a fallback when search is unavailable or for reading known listing/article pages, with offset/maxCharacters pagination.",
+        "Fetch 1 to 10 public URLs concurrently (internal concurrency cap: 5). Applies a total response budget (maxTotalCharacters=16000 by default) across pages while preserving totalLength and nextOffset for on-demand offset pagination.",
       inputSchema: {
         urls: z.array(z.url()).min(1).max(10),
         maxCharacters: z.number().int().min(200).max(50_000).default(8_000),
+        maxTotalCharacters: z.number().int().min(1_000).max(100_000).default(16_000),
         offset: z.number().int().min(0).max(500_000).default(0)
       },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
@@ -303,9 +350,15 @@ export function createMcpServer(searchService: SearchService): McpServer {
     async (params, extra) => {
       const authExtra = extra as unknown as AuthExtra;
       requireScope(authExtra, "fetch:read");
+      const quotaErr = checkMcpQuota(authExtra, enforceQuota, params.urls.length);
+      if (quotaErr) return quotaErr;
+      const perUrlBudget = Math.min(
+        params.maxCharacters,
+        Math.max(1_000, Math.floor(params.maxTotalCharacters / params.urls.length))
+      );
       const pages = await mapWithConcurrency(params.urls, 5, async (url) => {
         try {
-          return await searchService.fetch(url, params.maxCharacters, authExtra.signal, params.offset);
+          return await searchService.fetch(url, perUrlBudget, authExtra.signal, params.offset);
         } catch (error) {
           return formatFetchError(error, url);
         }

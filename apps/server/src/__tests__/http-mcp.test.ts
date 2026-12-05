@@ -663,6 +663,117 @@ describe("HTTP API integration", () => {
         freshness: "week",
         includeDomains: ["github.com"]
       });
+
+      // Default MCP search_web snippet cap (700) & search_many total snippet budget
+      container.router.updateRoutes([
+        {
+          metadata: tavilyMetadata,
+          enabled: true,
+          priority: 100,
+          weight: 1,
+          timeoutMs: 5_000,
+          async execute(input) {
+            return {
+              output: {
+                items: Array.from({ length: 4 }, (_, idx) => ({
+                  title: `${input.query}-${idx}`,
+                  url: `https://example.com/${encodeURIComponent(input.query)}/${idx}`,
+                  snippet: `${"word ".repeat(300)}end`
+                })),
+                rawCount: 4
+              }
+            };
+          }
+        }
+      ]);
+
+      const budgetServer = createMcpServer(container.searchService);
+      const budgetClient = new Client({ name: "budget-client", version: "1.0.0" });
+      const [bClientTx, bServerTx] = InMemoryTransport.createLinkedPair();
+      await Promise.all([budgetServer.connect(bServerTx), budgetClient.connect(bClientTx)]);
+      try {
+        const defaultWeb = await budgetClient.callTool({
+          name: "search_web",
+          arguments: { query: "default-cap" }
+        });
+        const webItems = (
+          defaultWeb.structuredContent as { results: Array<{ snippet: string }> }
+        ).results;
+        expect(webItems[0]?.snippet.length).toBeLessThanOrEqual(703);
+
+        const totalBudgetMany = await budgetClient.callTool({
+          name: "search_many",
+          arguments: {
+            queries: ["q-a", "q-b"],
+            maxResultsPerQuery: 4,
+            maxTotalSnippetChars: 1_200
+          }
+        });
+        const manySearches = (
+          totalBudgetMany.structuredContent as {
+            searches: Array<{ results: Array<{ snippet: string }> }>;
+          }
+        ).searches;
+        const totalSnippetLen = manySearches
+          .flatMap((s) => s.results)
+          .reduce((acc, item) => acc + item.snippet.length, 0);
+        expect(totalSnippetLen).toBeLessThanOrEqual(1_250);
+      } finally {
+        await budgetClient.close();
+        await budgetServer.close();
+      }
+
+      // Unified quota accounting: capabilities/status skip search quota; search/many reserves queries.length upfront
+      const quotaTokRes = await app.request("/api/admin/v1/tokens", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({
+          name: "quota-token",
+          scopes: ["providers:read", "search:read"],
+          rpmLimit: 3,
+          dailyLimit: 3,
+          monthlyLimit: 3
+        })
+      });
+      expect(quotaTokRes.status).toBe(201);
+      const quotaToken = (
+        (await quotaTokRes.json()) as { token: { plaintextToken: string } }
+      ).token.plaintextToken;
+
+      for (let i = 0; i < 4; i++) {
+        const cRes = await app.request("/api/v1/capabilities", {
+          headers: { Authorization: `Bearer ${quotaToken}` }
+        });
+        expect(cRes.status).toBe(200);
+        const sRes = await app.request("/api/v1/status", {
+          headers: { Authorization: `Bearer ${quotaToken}` }
+        });
+        expect(sRes.status).toBe(200);
+      }
+
+      // 2 subqueries consume 2 units out of 3
+      const batchOk = await app.request("/api/v1/search/many", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${quotaToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ queries: ["quota-1", "quota-2"] })
+      });
+      expect(batchOk.status).toBe(200);
+
+      // Next 2-subquery batch exceeds remaining 1 unit -> rejected 429 atomically without consuming the remaining 1 unit
+      const batchReject = await app.request("/api/v1/search/many", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${quotaToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ queries: ["quota-3", "quota-4"] })
+      });
+      expect(batchReject.status).toBe(429);
+
+      // Remaining 1 unit is still available for a single search
+      const singleOk = await app.request("/api/v1/search", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${quotaToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ query: "quota-final" })
+      });
+      expect(singleOk.status).toBe(200);
     } finally {
       await container.db.update(providers).set({ enabled: false }).where(eq(providers.code, "exa"));
     }

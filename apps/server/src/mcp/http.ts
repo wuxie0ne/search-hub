@@ -4,7 +4,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import type { SearchService } from "../app/search-service.js";
 import type { TokenPrincipal } from "../http/middleware.js";
-import { createMcpServer } from "./server.js";
+import { createMcpServer, type McpQuotaEnforcer } from "./server.js";
 
 const SESSION_IDLE_TTL_MS = 30 * 60_000;
 const MAX_SESSIONS = 200;
@@ -19,9 +19,11 @@ interface SessionEntry {
 export class McpHttpManager {
   readonly #sessions = new Map<string, SessionEntry>();
   readonly #searchService: SearchService;
+  readonly #enforceQuota?: McpQuotaEnforcer;
 
-  constructor(searchService: SearchService) {
+  constructor(searchService: SearchService, enforceQuota?: McpQuotaEnforcer) {
     this.#searchService = searchService;
+    if (enforceQuota) this.#enforceQuota = enforceQuota;
   }
 
   async #pruneExpiredSessions(now = Date.now()): Promise<void> {
@@ -51,7 +53,8 @@ export class McpHttpManager {
       scopes: [...principal.scopes],
       extra: {
         tokenId: principal.id,
-        allowedProviders: [...principal.allowedProviders]
+        allowedProviders: [...principal.allowedProviders],
+        principal
       }
     };
 
@@ -80,7 +83,7 @@ export class McpHttpManager {
         );
         return;
       }
-      const server = createMcpServer(this.#searchService);
+      const server = createMcpServer(this.#searchService, this.#enforceQuota);
       let transport: StreamableHTTPServerTransport;
       let closed = false;
       const closeSession = async () => {

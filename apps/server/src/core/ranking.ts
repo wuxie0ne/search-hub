@@ -10,6 +10,7 @@ export interface RankingOptions {
   readonly k?: number;
   readonly maxPerDomain?: number;
   readonly freshness?: Freshness;
+  readonly strictFreshness?: boolean;
   readonly now?: number;
 }
 
@@ -49,7 +50,7 @@ function freshnessMultiplier(publishedAt: string | undefined, windowMs: number, 
 export function reciprocalRankFusion(
   lists: readonly (readonly SearchResult[] | WeightedResultList)[],
   kOrOptions: number | RankingOptions = 60
-): { results: SearchResult[]; deduplicatedCount: number } {
+): { results: SearchResult[]; deduplicatedCount: number; unverifiedFreshnessCount?: number } {
   const options: RankingOptions = typeof kOrOptions === "number" ? { k: kOrOptions } : kOrOptions;
   const k = options.k ?? 60;
   const now = options.now ?? Date.now();
@@ -84,9 +85,20 @@ export function reciprocalRankFusion(
     });
   }
 
+  let unverifiedFreshnessCount = 0;
   if (options.freshness) {
     const windowMs = FRESHNESS_WINDOWS_MS[options.freshness];
-    for (const entry of map.values()) {
+    for (const [key, entry] of map.entries()) {
+      if (options.strictFreshness) {
+        const rawDate = entry.result.publishedAt;
+        const ts = rawDate ? Date.parse(rawDate) : Number.NaN;
+        if (!Number.isFinite(ts)) {
+          unverifiedFreshnessCount += 1;
+        } else if (now - ts > windowMs) {
+          map.delete(key);
+          continue;
+        }
+      }
       entry.rrfScore *= freshnessMultiplier(entry.result.publishedAt, windowMs, now);
     }
   }
@@ -123,6 +135,7 @@ export function reciprocalRankFusion(
 
   return {
     results: merged,
-    deduplicatedCount: Math.max(0, totalInput - merged.length)
+    deduplicatedCount: Math.max(0, totalInput - merged.length),
+    ...(unverifiedFreshnessCount > 0 ? { unverifiedFreshnessCount } : {})
   };
 }

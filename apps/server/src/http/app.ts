@@ -13,6 +13,7 @@ import { createAdminProviderRoutes } from "./admin-providers.js";
 import { createAdminTokenRoutes } from "./admin-tokens.js";
 import {
   authenticateApiToken,
+  enforceLightweightRateLimit,
   enforceTokenLimits,
   jsonError,
   type AppEnv
@@ -31,7 +32,9 @@ const MIME_TYPES: Record<string, string> = {
 
 export function createApp(container: AppContainer) {
   const app = new Hono<AppEnv>();
-  const mcpManager = new McpHttpManager(container.searchService);
+  const mcpManager = new McpHttpManager(container.searchService, (principal, cost) =>
+    enforceTokenLimits(container, principal, cost)
+  );
 
   app.use("*", async (c, next) => {
     const requestId = c.req.header("x-request-id") || randomUUID();
@@ -71,7 +74,7 @@ export function createApp(container: AppContainer) {
       if (!principal) {
         return jsonError(c, 401, "unauthorized", "Invalid or expired bearer token");
       }
-      const limitCheck = enforceTokenLimits(container, principal);
+      const limitCheck = enforceLightweightRateLimit(container, principal);
       if (!limitCheck.allowed) {
         if (limitCheck.retryAfterSec) c.header("Retry-After", String(limitCheck.retryAfterSec));
         return jsonError(c, 429, limitCheck.code, limitCheck.message);

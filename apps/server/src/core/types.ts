@@ -142,6 +142,7 @@ export interface SearchResponse {
   readonly cacheHit: boolean;
   readonly latencyMs: number;
   readonly ignoredFilters?: readonly string[];
+  readonly unverifiedFreshnessCount?: number;
   readonly attempts: readonly AttemptRecord[];
 }
 

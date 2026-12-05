@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { RateLimiter } from "../app/rate-limiter.js";
 import {
   DEFAULT_SNIPPET_MAX_CHARS,
   filterNegativeTerms,
@@ -86,6 +87,33 @@ describe("core normalizer & ranking", () => {
     expect(undatedIdx).toBeLessThan(staleIdx);
     const firstThreeDomains = results.slice(0, 3).map((r) => new URL(r.url).hostname);
     expect(firstThreeDomains.filter((d) => d === "seo.dev").length).toBeLessThanOrEqual(2);
+
+    const strict = reciprocalRankFusion([{ items: list, weight: 1 }], {
+      freshness: "week",
+      strictFreshness: true,
+      now
+    });
+    expect(strict.results.some((r) => r.normalizedUrl === "https://seo.dev/1")).toBe(false);
+    expect(strict.results.some((r) => r.normalizedUrl === "https://fresh.dev/p")).toBe(true);
+    expect(strict.results.some((r) => r.normalizedUrl === "https://undated.dev/p")).toBe(true);
+    expect(strict.unverifiedFreshnessCount).toBe(1);
+  });
+
+  it("supports multi-unit cost checks in RateLimiter without partial consumption", () => {
+    const limiter = new RateLimiter();
+    const t0 = 1_000_000;
+    expect(limiter.consume("daily", "tok-1", 5, 60_000, t0, 3)).toMatchObject({
+      allowed: true,
+      remaining: 2
+    });
+    expect(limiter.consume("daily", "tok-1", 5, 60_000, t0, 3)).toMatchObject({
+      allowed: false,
+      remaining: 0
+    });
+    expect(limiter.consume("daily", "tok-1", 5, 60_000, t0, 2)).toMatchObject({
+      allowed: true,
+      remaining: 0
+    });
   });
 
   it("parses inline site:/-site:/-term operators without treating negative error codes as exclusions", () => {

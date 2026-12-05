@@ -106,6 +106,9 @@ onMounted(load);
         <template #default="{ row }">{{ row.providersUsed.join(", ") || "-" }}</template>
       </el-table-column>
       <el-table-column prop="resultCount" label="结果" width="75" class-name="num" />
+      <el-table-column label="上游尝试" width="85" class-name="num">
+        <template #default="{ row }">{{ row.attempts.length }}</template>
+      </el-table-column>
       <el-table-column label="来源" width="85">
         <template #default="{ row }">{{ row.cacheHit ? "缓存" : "实时" }}</template>
       </el-table-column>

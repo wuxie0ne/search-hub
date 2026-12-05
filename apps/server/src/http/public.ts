@@ -15,7 +15,7 @@ import {
 } from "../core/types.js";
 import { RouterError } from "../router/router.js";
 import { FetchError } from "../security/ssrf.js";
-import { jsonError, requireTokenScope, type AppEnv } from "./middleware.js";
+import { enforceTokenLimits, jsonError, requireTokenScope, type AppEnv } from "./middleware.js";
 
 export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -57,7 +57,7 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
     }
   });
 
-  app.post("/search/many", requireTokenScope(container, "search:read"), async (c) => {
+  app.post("/search/many", requireTokenScope(container, "search:read", { skipQuota: true }), async (c) => {
     const body = await c.req.json().catch(() => null);
     const parsed = z
       .object({
@@ -79,6 +79,11 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
       return jsonError(c, 400, "validation_error", "Invalid batch search request", parsed.error.issues);
     }
     const token = c.get("apiToken")!;
+    const limitCheck = enforceTokenLimits(container, token, parsed.data.queries.length);
+    if (!limitCheck.allowed) {
+      if (limitCheck.retryAfterSec) c.header("Retry-After", String(limitCheck.retryAfterSec));
+      return jsonError(c, 429, limitCheck.code, limitCheck.message);
+    }
     const access = {
       apiTokenId: token.id,
       ...(token.allowedProviders.length > 0 ? { allowedProviders: token.allowedProviders } : {})
@@ -157,12 +162,12 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
     }
   });
 
-  app.get("/capabilities", requireTokenScope(container, "providers:read"), async (c) => {
+  app.get("/capabilities", requireTokenScope(container, "providers:read", { skipQuota: true }), async (c) => {
     const token = c.get("apiToken")!;
     return c.json(await container.searchService.capabilities(token.allowedProviders));
   });
 
-  app.get("/status", requireTokenScope(container, "providers:read"), async (c) => {
+  app.get("/status", requireTokenScope(container, "providers:read", { skipQuota: true }), async (c) => {
     const token = c.get("apiToken")!;
     const providers = await container.searchService.status(token.allowedProviders);
     return c.json({ summary: summarizeProviderStatus(providers), providers });

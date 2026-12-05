@@ -52,6 +52,7 @@ export interface RouterResult {
   readonly cacheHit: boolean;
   readonly latencyMs: number;
   readonly ignoredFilters?: readonly string[];
+  readonly unverifiedFreshnessCount?: number;
   readonly attempts: readonly AttemptRecord[];
 }
 
@@ -148,7 +149,7 @@ function buildCacheKey(input: SearchRequest, allowedProviders?: readonly string[
     createHash("sha256")
       .update(
         JSON.stringify({
-          q: input.query.trim().toLowerCase(),
+          q: input.query.trim().replace(/\s+/g, " "),
           strategy: input.strategy,
           providers: [...input.providers].sort(),
           allowed: allowedProviders ? [...allowedProviders].sort() : null,
@@ -197,6 +198,7 @@ export class SearchRouter {
 
   updateRoutes(routes: readonly ProviderRoute[]): void {
     this.#routes = routes;
+    this.#cache?.clear();
   }
 
   updatePolicy(policy: {
@@ -209,6 +211,7 @@ export class SearchRouter {
       this.#parallelMaxProviders = policy.parallelMaxProviders;
     }
     if (policy.searchTimeoutMs !== undefined) this.#searchTimeoutMs = policy.searchTimeoutMs;
+    this.#cache?.clear();
   }
 
   async search(
@@ -568,10 +571,15 @@ export class SearchRouter {
     const ignoredFilters = [...ignoredSet];
 
     const effectiveIncludeCount = input.includeDomains.length + inlineOps.includeDomains.length;
-    const { results, deduplicatedCount } = reciprocalRankFusion(weightedLists, {
-      ...(input.freshness && !ignoredSet.has("freshness") ? { freshness: input.freshness } : {}),
-      ...(effectiveIncludeCount === 1 ? {} : { maxPerDomain: 2 })
-    });
+    const applyFreshness = Boolean(input.freshness && !ignoredSet.has("freshness"));
+    const { results, deduplicatedCount, unverifiedFreshnessCount } = reciprocalRankFusion(
+      weightedLists,
+      {
+        ...(applyFreshness && input.freshness ? { freshness: input.freshness } : {}),
+        ...(applyFreshness && input.strictFilters ? { strictFreshness: true } : {}),
+        ...(effectiveIncludeCount === 1 ? {} : { maxPerDomain: 2 })
+      }
+    );
     const finalResults = results.slice(0, input.maxResults);
     const latencyMs = Math.round(performance.now() - startedAt);
     const outcome: RouterResult = {
@@ -581,6 +589,7 @@ export class SearchRouter {
       cacheHit: false,
       latencyMs,
       ...(ignoredFilters.length > 0 ? { ignoredFilters } : {}),
+      ...(unverifiedFreshnessCount !== undefined ? { unverifiedFreshnessCount } : {}),
       attempts
     };
 
