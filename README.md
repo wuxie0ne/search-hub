@@ -9,7 +9,7 @@ SearchHub is a self-hosted AI search gateway and MCP server. It exposes one unif
 - **Six MCP tools** with context-aware response budgets and paginated page reading:
   - `search_web` (defaults: `maxResults: 5`, `maxSnippetChars: 700`)
   - `search_many` (up to 5 queries, defaults: `maxSnippetChars: 500`, `maxTotalSnippetChars: 8000`)
-  - `fetch_url` (SSRF-safe HTML-to-Markdown via Readability + Turndown, paginated via `offset` / `totalLength` / `nextOffset`)
+  - `fetch_url` (public page reading with `contentType`, `kind`, `qualityNotes`, pagination via `offset` / `totalLength` / `nextOffset`, and an optional `headingsOnly` outline)
   - `fetch_many` (up to 10 URLs, concurrency cap 5, default `maxTotalCharacters: 16000`)
   - `get_capabilities`, `get_provider_status`
 - **13 curated providers**: `keenable`, `parallel`, `exa`, `tavily`, `linkup`, `serper`, `brave`, `bocha`, `zhipu`, `metaso`, `searxng`, `anysearch`, and `duckduckgo`. Six providers (`keenable`, `parallel`, `exa`, `searxng`, `anysearch`, `duckduckgo`) declare `credentialMode: "optional"`, supporting keyless/anonymous execution, standalone anonymous testing, and automatic keyed-to-anonymous fallback with mode-specific `anonymousSupportedFilters`.

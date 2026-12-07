@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## [Unreleased]
 
+### Changed
+
+- Page reads check negotiated Markdown for source markup and can request the HTML representation once within the same fetch deadline. Quality notes identify which representation was used.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added

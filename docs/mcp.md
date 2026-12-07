@@ -30,6 +30,8 @@ The HTTP transport validates Origin, Host/Origin rebinding settings, body size, 
 
 `POST /api/v1/fetch` accepts the same parameters. Check `qualityNotes` for extraction warnings and `hint` for recovery guidance. An arXiv PDF error can include `alternates` for an HTML full-text candidate and an abstract.
 
+When a negotiated Markdown response looks like source markup, SearchHub requests HTML once within the same deadline. In `qualityNotes`, `markdown_representation_rejected` means the HTML rendering was used. `markdown_fallback_failed` and `markdown_fallback_ineffective` mean the original response was kept.
+
 ## Prompts and resources
 
 Prompts: `quick_lookup`, `deep_research`, `technical_research`, `fact_check`, `latest_news`, `academic_review`.

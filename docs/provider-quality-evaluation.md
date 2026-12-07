@@ -168,6 +168,79 @@ pnpm exec tsx scripts/test-search-real.ts --cases docs/benchmark-cases.json
 
 ## 七、质量基线与回归变更日志（Changelog）
 
+### 2026-12-07 — 协商 Markdown 的质量判断与 HTML 回退
+
+以 `3b77608` 为基线，在同一台机器上匿名读取公开 URL。每格依次记录返回表示、正文字符数和实际 HTTP 请求数，请求数包括重定向。对比两种 Accept 时，仅调整 `text/markdown` 请求项。
+
+| 页面 | 基线默认 Accept | 基线 HTML Accept | 改动后默认 Accept |
+| :--- | :--- | :--- | :--- |
+| `react.dev/learn` | MDX，15,888，1 次 | HTML，16,147，1 次 | HTML，16,147，2 次 |
+| `hono.dev/docs/api/routing` | Markdown，6,581，1 次 | HTML，5,401，1 次 | Markdown，6,581，1 次 |
+| `vite.dev/guide/` | HTML，10,607，1 次 | HTML，10,607，1 次 | HTML，10,607，1 次 |
+| `tailwindcss.com/docs/installation` | HTML，2,567，2 次 | HTML，2,567，2 次 | HTML，2,567，2 次 |
+| `docs.astro.build/en/getting-started/` | HTML，2,145，1 次 | HTML，2,145，1 次 | HTML，2,145，1 次 |
+| `svelte.dev/docs/svelte/overview` | HTML，1,155，1 次 | HTML，1,155，1 次 | HTML，1,155，1 次 |
+
+- **官方文档可读性**：React 恢复 `Quick Start – React` 标题，行首 JSX 标签从 26 处降为 0，12 个标题均无 MDX 注释。选中的正文与单独请求 HTML 时逐字节一致。其余五站正文 SHA-256 与默认基线一致。Drizzle Overview、Hono `llms.txt`、GitHub raw Migration、arXiv HTML 和摘要也与基线逐字节一致，分别为 5,683 / 5,925 / 8,006 / 53,068 / 1,788 字符。
+- **开销与边界**：6 站中有 2 站协商为 Markdown 或 MDX，只有 React 触发回退。单次样本中 React 默认基线为 81 ms，回退后为 431 ms，正文按 chars/3.5 从约 4,539 增至 4,613 token。带 JSX 示例或 frontmatter 的普通教程可能触发一次额外请求。请求和 DNS 等待共享一个超时预算，同步 HTML 转换仍受既有 2 MiB 输入限制。回退失败时保留原文并记录原因。本轮仅验证公开页面读取。
+
+<details>
+<summary>复测命令</summary>
+
+在已安装依赖的仓库根目录运行。输出字段包括正文 SHA-256 和含重定向的请求数。
+
+```bash
+node --import tsx --input-type=module <<'JS'
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { writeFileSync, unlinkSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import https from "node:https";
+
+const request = https.request;
+let requests = 0;
+let preferHtml = false;
+https.request = (url, options, callback) => {
+  requests++;
+  if (preferHtml) {
+    const { Accept, ...headers } = options.headers;
+    options = { ...options, headers: { ...headers, Accept: Accept.replace("text/markdown,", "") } };
+  }
+  return request(url, options, callback);
+};
+syncBuiltinESMExports();
+
+const baseline = "./apps/server/src/security/.baseline-" + randomUUID() + ".ts";
+writeFileSync(baseline, execFileSync("git", ["show", "3b77608:apps/server/src/security/ssrf.ts"]));
+try {
+  const { fetchPublicText: before } = await import(baseline);
+  const { fetchPublicText: after } = await import("./apps/server/src/security/ssrf.ts");
+  for (const url of [
+    "https://react.dev/learn",
+    "https://hono.dev/docs/api/routing",
+    "https://vite.dev/guide/",
+    "https://tailwindcss.com/docs/installation",
+    "https://docs.astro.build/en/getting-started/",
+    "https://svelte.dev/docs/svelte/overview"
+  ]) {
+    for (const [mode, fetcher] of [["before", before], ["before-html", before], ["after", after]]) {
+      preferHtml = mode === "before-html";
+      requests = 0;
+      const page = await fetcher(url, { timeoutMs: 12_000 });
+      console.log({
+        url, mode, requests, kind: page.kind, title: page.title, chars: page.content.length,
+        sha256: createHash("sha256").update(page.content).digest("hex")
+      });
+    }
+  }
+} finally {
+  unlinkSync(baseline);
+}
+JS
+```
+
+</details>
+
 ### 2026-12-07 — 严格时效下按可用结果继续兜底
 
 - **固定样例**：两家主渠道各返回一条十天前的结果，第三家兼容渠道返回当天结果。旧版 `auto` 在过滤前计满 `minResults=1`，尝试两家渠道后返回 0 条。修复后 `auto`、`parallel` 和 `fallback` 均继续尝试第三家，并返回符合时效条件的 1 条结果。
