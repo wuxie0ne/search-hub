@@ -168,6 +168,11 @@ pnpm exec tsx scripts/test-search-real.ts --cases docs/benchmark-cases.json
 
 ## 七、质量基线与回归变更日志（Changelog）
 
+### 2026-12-07 — 按需大纲与章节定位
+
+- **公开 URL 单轮实测**：arXiv `1706.03762v7` 的 53,068 字符正文返回 30 个标题，序列化大纲 1,703 字符。第二次按大纲返回的偏移直接命中 `6.2 Model Variations` 和 Table 3，8,000 字符正文来自缓存。两次序列化结果共 10,301 字符（按 chars/3.5 约 2,943 token），首次抓取 649 ms，缓存续读低于 1 ms。Drizzle Overview 和 Hono AWS Lambda 页面分别得到 6 个和 9 个标题。Hono 当前文档中的 `Access RequestContext` 章节示例使用 `c.env.event.requestContext`，调研中的 `getRequestContext` 字符串已从此样例的验收条件移除。
+- **契约与边界**：REST 和 MCP 单页抓取支持 `headingsOnly`，按最终 Markdown 的 UTF-16 偏移续读；大纲最多 50 条、序列化上限 4,000 字符。批量抓取的 `maxTotalCharacters` 约束正文合计，低预算也遵守上限。固定样例覆盖围栏代码块、中文和 emoji 偏移，以及超过 500,000 的续读位置。未做搜索任务级 A/B 或延迟分位数评估。
+
 ### 2026-12-07 — GitHub Issue/PR 匿名阅读
 
 - **公开 URL 单轮实测**：Next.js PR #72905 保留 `Use side_effect flag instead of depending as a strong dependency`，从 1,504 字符空壳变为 1,164 字符 Markdown（约 333 token，耗时 1,055 ms）。Node.js #53692 经 `/issues/` 链接实际指向已合并的 PR，正文和普通评论共 2,437 字符（约 696 token，947 ms），原 HTML 提取为 55,527 字符。Hono raw Migration 仍为 8,006 字符（236 ms）。字符和延迟均为单次采样。

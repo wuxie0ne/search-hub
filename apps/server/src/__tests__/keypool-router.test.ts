@@ -860,6 +860,25 @@ describe("SearchRouter & CircuitBreaker", () => {
         truncated: false,
         nextOffset: null
       });
+
+      const document = `# Introduction\n\n${"光".repeat(510_000)}\n\n## Part Two\n\nThe target paragraph.`;
+      fetchCache.set(key, { url, kind: "markdown", content: document, fetchedAt: page1.fetchedAt }, 3_600);
+      const outline = await service.fetch(url, 8, undefined, 8, true);
+      const partTwo = outline.headings?.[1];
+      expect(outline).toMatchObject({
+        content: "",
+        offset: 0,
+        totalLength: document.length,
+        nextOffset: null,
+        headingsTruncated: false,
+        headings: [
+          { level: 1, text: "Introduction", offset: 0 },
+          { level: 2, text: "Part Two", offset: document.indexOf("## Part Two") }
+        ]
+      });
+      const section = await service.fetch(url, 30, undefined, partTwo?.offset);
+      expect(section).toMatchObject({ cacheHit: true, content: "## Part Two\n\nThe target paragr" });
+      expect(section.headings).toBeUndefined();
     } finally {
       sqlite.close();
     }

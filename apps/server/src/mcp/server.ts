@@ -10,6 +10,7 @@ import {
 import type { TokenLimitResult, TokenPrincipal } from "../http/middleware.js";
 import { truncateSnippet } from "../core/normalizer.js";
 import {
+  FetchRequestSchema,
   FreshnessSchema,
   SearchIntentSchema,
   SearchRequestSchema,
@@ -23,7 +24,7 @@ const SERVER_INSTRUCTIONS = `SearchHub is your unified web search and page fetch
 - Start directly with search_web (single query) or search_many (2-5 sub-queries in parallel) — you do NOT need to call get_capabilities or get_provider_status before searching unless troubleshooting or verifying filter support.
 - Filters like language, region, and freshness are best-effort unless strictFilters=true; check ignoredFilters in the response to see if any requested filter was relaxed or unsupported.
 - If search fails across all providers, inspect the structured attempts and skippedByFilters diagnostics, relax filters, or fall back to fetch_url / fetch_many on known authoritative pages.
-- Use fetch_url or fetch_many to read public HTML, Markdown, or text. Follow nextOffset with the same URL to continue reading. Check qualityNotes for extraction warnings, and follow hint or alternates when a read fails. For arXiv, prefer HTML or the abstract page.
+- Use fetch_url or fetch_many to read public HTML, Markdown, or text. For long pages, use fetch_url with headingsOnly=true and pass the target heading's offset on a second call. Follow nextOffset to continue reading. Check qualityNotes for extraction warnings, and follow hint or alternates when a read fails. For arXiv, prefer HTML or the abstract page.
 - Only call get_capabilities / get_provider_status when you need to inspect enabled providers, aggregated filter support, or circuit health.`;
 
 interface AuthExtra {
@@ -300,12 +301,8 @@ export function createMcpServer(
     {
       title: "Fetch public URL content",
       description:
-        "Read a public HTML, Markdown, or text page with offset/maxCharacters pagination. PDFs and binary files return an error with guidance. Check qualityNotes and use nextOffset as offset to read more of the cached page.",
-      inputSchema: {
-        url: z.url(),
-        maxCharacters: z.number().int().min(200).max(100_000).default(12_000),
-        offset: z.number().int().min(0).max(500_000).default(0)
-      },
+        "Read a public HTML, Markdown, or text page. Use headingsOnly=true for an outline, then pass a heading's offset to read that section. Use nextOffset for pagination. PDFs and binary files return guidance instead of text.",
+      inputSchema: FetchRequestSchema.shape,
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
     },
     async (params, extra) => {
@@ -318,7 +315,8 @@ export function createMcpServer(
           params.url,
           params.maxCharacters,
           authExtra.signal,
-          params.offset
+          params.offset,
+          params.headingsOnly
         );
         return jsonResult(out);
       } catch (error) {
@@ -348,7 +346,7 @@ export function createMcpServer(
       if (quotaErr) return quotaErr;
       const perUrlBudget = Math.min(
         params.maxCharacters,
-        Math.max(1_000, Math.floor(params.maxTotalCharacters / params.urls.length))
+        Math.floor(params.maxTotalCharacters / params.urls.length)
       );
       const pages = await mapWithConcurrency(params.urls, 5, async (url) => {
         try {

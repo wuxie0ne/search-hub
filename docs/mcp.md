@@ -16,12 +16,19 @@ The HTTP transport validates Origin, Host/Origin rebinding settings, body size, 
 | ------------------------- | --------------------------------------------- | ---------------- | ------------------------------------------- |
 | `search_web`              | One unified search                            | `search:read`    | May consume provider quota                  |
 | `search_many`             | 1-5 independent directions                    | `search:read`    | May consume quota for each query            |
-| `fetch_url`               | Inspect one public source                     | `fetch:read`     | No search quota; fetch cache may satisfy it |
-| `fetch_many`              | Inspect 1-5 public sources concurrently       | `fetch:read`     | Up to five fetches                          |
+| `fetch_url`               | Read a public source or its outline           | `fetch:read`     | The fetch cache can satisfy the request     |
+| `fetch_many`              | Read 1–10 public sources concurrently         | `fetch:read`     | Up to five concurrent fetches               |
 | `get_capabilities`        | Discover types, filters, providers, limits    | `providers:read` | No upstream call                            |
 | `get_provider_status`     | Sanitized health, latency, quota availability | `providers:read` | No upstream call                            |
 
 `research` is reserved for phase two. It must execute a bounded multi-step workflow rather than wrapping one search.
+
+## Read a section of a long page
+
+1. Call `fetch_url` with `{ "url": "<public URL>", "headingsOnly": true }`. The response has empty `content` and returns up to 50 Markdown `#` headings in `headings`, subject to a 4,000-character serialized outline budget. Check `headingsTruncated` for omitted entries.
+2. Call `fetch_url` with the same URL and the chosen heading's `offset`. Offsets use UTF-16 code units in the full Markdown. Use `maxCharacters` to limit the returned text and `nextOffset` to continue.
+
+`POST /api/v1/fetch` accepts the same parameters. Check `qualityNotes` for extraction warnings and `hint` for recovery guidance. An arXiv PDF error can include `alternates` for an HTML full-text candidate and an abstract.
 
 ## Prompts and resources
 

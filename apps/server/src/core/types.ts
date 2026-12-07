@@ -63,7 +63,11 @@ export const FetchRequestSchema = z
   .object({
     url: z.url(),
     maxCharacters: z.number().int().min(200).max(100_000).default(12_000),
-    offset: z.number().int().min(0).max(500_000).default(0)
+    offset: z.number().int().min(0).default(0),
+    headingsOnly: z
+      .boolean()
+      .default(false)
+      .describe("Return only the Markdown headings and their offsets. Pagination parameters are ignored in this mode.")
   })
   .strict();
 
@@ -167,12 +171,20 @@ export interface FetchedPage {
   readonly fetchedAt: string;
 }
 
+export interface FetchHeading {
+  readonly level: number;
+  readonly text: string;
+  readonly offset: number;
+}
+
 export interface FetchResponse extends FetchedPage {
   readonly offset: number;
   readonly totalLength: number;
   readonly truncated: boolean;
   readonly nextOffset: number | null;
   readonly cacheHit: boolean;
+  readonly headings?: readonly FetchHeading[];
+  readonly headingsTruncated?: boolean;
 }
 
 export const ApiScopeSchema = z.enum(["search:read", "fetch:read", "providers:read"]);

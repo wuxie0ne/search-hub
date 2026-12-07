@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { AppConfig } from "../config.js";
+import { indexMarkdownHeadings } from "../core/markdown-headings.js";
 import {
   ProviderError,
   type AttemptRecord,
@@ -177,7 +178,8 @@ export class SearchService {
     url: string,
     maxCharacters: number,
     signal?: AbortSignal,
-    offset = 0
+    offset = 0,
+    headingsOnly = false
   ): Promise<FetchResponse> {
     const key = `fetch:v3:${createHash("sha256").update(url).digest("hex")}`;
     let cached = this.#fetchCache.get<FetchedPage>(key);
@@ -193,6 +195,19 @@ export class SearchService {
     }
 
     const totalLength = cached.content.length;
+    if (headingsOnly) {
+      return {
+        ...cached,
+        ...indexMarkdownHeadings(cached.content),
+        content: "",
+        offset: 0,
+        totalLength,
+        truncated: false,
+        nextOffset: null,
+        cacheHit
+      };
+    }
+
     const safeOffset = Math.min(Math.max(0, offset), totalLength);
     const content = cached.content.slice(safeOffset, safeOffset + maxCharacters);
     const truncated = safeOffset + content.length < totalLength;

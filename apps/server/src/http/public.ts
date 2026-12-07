@@ -140,7 +140,8 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
         parsed.data.url,
         parsed.data.maxCharacters,
         c.req.raw.signal,
-        parsed.data.offset
+        parsed.data.offset,
+        parsed.data.headingsOnly
       );
       return c.json({ requestId: c.get("requestId"), ...page });
     } catch (error) {

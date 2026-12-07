@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { serve, type ServerType } from "@hono/node-server";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -121,6 +121,33 @@ describe("HTTP API integration", () => {
     expect(await blockedFetch.json()).toMatchObject({
       error: { code: "ssrf_blocked", details: { hint: expect.any(String) } }
     });
+
+    const url = "https://example.com/article";
+    const headings = [{ level: 2, text: "Later", offset: 510_000 }];
+    const mockFetch = vi.spyOn(container.searchService, "fetch").mockResolvedValueOnce({
+      url,
+      content: "",
+      kind: "html",
+      totalLength: 510_100,
+      offset: 0,
+      truncated: false,
+      nextOffset: null,
+      fetchedAt: new Date().toISOString(),
+      cacheHit: false,
+      headings
+    });
+    try {
+      const outline = await app.request("/api/v1/fetch", {
+        method: "POST",
+        headers: { Authorization: bearer, "Content-Type": "application/json" },
+        body: JSON.stringify({ url, headingsOnly: true })
+      });
+      expect(outline.status).toBe(200);
+      expect(await outline.json()).toMatchObject({ content: "", headings });
+      expect(mockFetch).toHaveBeenCalledWith(url, 12_000, expect.any(AbortSignal), 0, true);
+    } finally {
+      mockFetch.mockRestore();
+    }
   });
 
   it("serves compact MCP search_web responses by default and forwards filters in search_many", async () => {
@@ -559,6 +586,46 @@ describe("HTTP API integration", () => {
         .pages;
       expect(manyPages).toHaveLength(6);
       expect(manyPages[0]).toMatchObject({ errorCode: "ssrf_blocked", hint: expect.any(String) });
+
+      const url = "https://example.com/article";
+      const mockFetch = vi.spyOn(container.searchService, "fetch").mockImplementation(
+        async (target, maxCharacters, _signal, offset = 0, headingsOnly) => ({
+          url: target,
+          content: headingsOnly ? "" : "x".repeat(maxCharacters),
+          kind: "html",
+          totalLength: 520_000,
+          offset,
+          truncated: !headingsOnly,
+          nextOffset: headingsOnly ? null : offset + maxCharacters,
+          fetchedAt: new Date().toISOString(),
+          cacheHit: true,
+          ...(headingsOnly ? { headings: [{ level: 2, text: "Later", offset: 510_000 }] } : {})
+        })
+      );
+      try {
+        const outline = await mcpClient.callTool({
+          name: "fetch_url",
+          arguments: { url, headingsOnly: true }
+        });
+        expect(outline.structuredContent).toMatchObject({
+          content: "",
+          headings: [{ level: 2, text: "Later", offset: 510_000 }]
+        });
+        const section = await mcpClient.callTool({
+          name: "fetch_url",
+          arguments: { url, offset: 510_000, maxCharacters: 200 }
+        });
+        expect(section.structuredContent).toMatchObject({ offset: 510_000, nextOffset: 510_200 });
+
+        const batch = await mcpClient.callTool({
+          name: "fetch_many",
+          arguments: { urls: [url, "https://example.com/second"], maxTotalCharacters: 1_000 }
+        });
+        const { pages } = batch.structuredContent as { pages: { content: string }[] };
+        expect(pages.map((page) => page.content.length)).toEqual([500, 500]);
+      } finally {
+        mockFetch.mockRestore();
+      }
     } finally {
       await mcpClient.close();
       await mcpServer.close();
