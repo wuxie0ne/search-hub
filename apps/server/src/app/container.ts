@@ -123,7 +123,8 @@ export async function createContainer(config: AppConfig, logger: Logger): Promis
     fetchCache,
     registry,
     circuit,
-    config
+    config,
+    logger
   });
 
   const reloadProviders = async () => {

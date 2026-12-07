@@ -3,21 +3,21 @@
 ## First deployment
 
 1. Run `mise run env:init` or inject equivalent secrets from your secret manager. Ensure `ENCRYPTION_KEY` decodes to exactly 32 bytes.
-2. Confirm `DATABASE_PATH=./data/searchhub.db`. The directory is bind-mounted into the container and must be writable by `SEARCHHUB_UID:SEARCHHUB_GID`.
+2. Ensure the host `./data` directory is writable by `SEARCHHUB_UID:SEARCHHUB_GID`. Compose mounts it at `/app/data` and uses `/app/data/searchhub.db`.
 3. Set `PUBLIC_ORIGIN` and `TRUSTED_ORIGINS` to the external HTTPS origin.
 4. Run `docker compose up --build -d`.
 5. Verify `/health/live` and `/health/ready`.
 6. Sign in, enable the intended adapters, add credentials, and test each credential and provider.
 7. Create a dedicated Agent token for each client and keep the plaintext outside Git.
 
-The server rejects data/query fragments and private provider endpoints. It also rejects browser requests from untrusted Origins. Terminate TLS at a trusted proxy and preserve the original `Host`, `Origin`, and forwarded protocol headers.
+Outbound web reads use the server's public URL and network checks. Set `TRUSTED_ORIGINS` to the browser origins allowed to call the API. Terminate TLS at a trusted proxy and preserve the original `Host`, `Origin`, and forwarded protocol headers.
 
 ## Daily verification
 
-- Confirm `/health/ready` reports SQLite as `ok`.
-- Review success rate, non-empty rate, valid URL rate, P95 latency, and failures.
+- Confirm `/health/ready` returns HTTP 200 with `{"status":"ready"}` after checking SQLite.
+- Review the 24-hour search count, success rate, cache hit rate, and average latency in Overview. Use Request Logs to inspect recent failures and provider attempts.
 - Inspect cooling and exhausted credentials before assuming a provider outage.
-- Use a provider test only after checking passive metrics. Provider tests consume real quota.
+- Check existing request logs before running provider tests, which can consume upstream quota.
 - Keep unverified adapters at `simulated` until their protected live-verification record exists. Credential-free verification is valid for providers with a working keyless mode.
 - Confirm free space for `data/searchhub.db`, its WAL file, and retained backups.
 
@@ -46,23 +46,23 @@ The encryption key is not in the database backup. Back it up separately under yo
 
 In-place encryption-key rotation is not currently supported. Keep `ENCRYPTION_KEY` backed up separately from SQLite; if a key must be replaced, re-enter provider credentials after updating `ENCRYPTION_KEY`.
 
-Token authentication uses the stored SHA-256 hash; API token plaintext is shown once on creation.
+Token authentication uses the stored SHA-256 hash. Administrators can copy a token again from its encrypted copy in the Tokens view while the server has the matching encryption key.
 
 ## Retention
 
-The default runbook retains request details for `SEARCH_LOG_RETENTION_DAYS=7` and aggregates for `STATS_RETENTION_DAYS=90`. Body content is not part of the search log. Query text can be disabled with `SEARCH_LOG_QUERY_TEXT=false`. An in-process worker runs at startup and every six hours, deleting expired details, aggregates, and admin sessions. Archive required records before lowering either retention value.
+SQLite retains search request details for `SEARCH_LOG_RETENTION_DAYS` (7 days by default). Set `SEARCH_LOG_QUERY_TEXT=false` to omit query text from new records. The cleanup job runs at HTTP server startup and every six hours to delete expired search records and admin sessions. Overview computes its 24-hour totals from the retained search records.
 
 ## Deployment scope
 
 The supported topology is one SearchHub application container and one SQLite file. RPM counters, concurrency leases, weighted cursors, circuits, and TTL caches are process-local, so run one application instance. HTTP MCP sessions are also process-local. SQLite must stay on a local filesystem; network filesystems can corrupt locking and WAL behavior.
 
-## Metrics
+## Search and fetch diagnostics
 
-Set `METRICS_ENABLED=true` and a high-entropy `METRICS_TOKEN` to expose Prometheus text metrics at `/metrics`. The endpoint reports 24-hour search status counts, 30-day provider attempts/successes/failures, and credential states. Keep it on the private network or require a Bearer token in addition to transport access controls.
+Use Overview and Request Logs for search diagnostics. For fetch diagnostics, enable `LOG_LEVEL=debug` and filter the application logs for `event=fetch`. Each entry reports the fetch latency, cache hit, and either the document kind and quality codes or the failure code. The event contains only those fields plus the log metadata and fetch status. In stdio mode the events go to stderr. Use your log collector to aggregate them by status, cache hit, or error code.
 
 ## Restart and recovery
 
-Configuration, credentials, logs, and daily aggregates survive a restart in SQLite. Active leases, process-local rate windows, rotation cursors, circuit state, and cache entries are reset. This is expected for the single-instance architecture. Restore a verified SQLite backup if the database is lost or corrupted.
+Configuration, credentials, and search logs survive a restart in SQLite. Active leases, process-local rate windows, rotation cursors, circuit state, and cache entries are reset. Restore a verified SQLite backup if the database is lost or corrupted.
 
 ## Upgrade procedure
 

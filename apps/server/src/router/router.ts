@@ -248,7 +248,16 @@ export class SearchRouter {
     const attempts: AttemptRecord[] = [];
     const weightedLists: WeightedResultList[] = [];
     const providersUsed: string[] = [];
+    const rankingNow = Date.now();
+    const strictFreshness = input.strictFilters ? input.freshness : undefined;
     const countCollected = () => {
+      if (strictFreshness && !relaxedFilters.includes("freshness")) {
+        return reciprocalRankFusion(weightedLists, {
+          freshness: strictFreshness,
+          strictFreshness: true,
+          now: rankingNow
+        }).results.length;
+      }
       const seen = new Set<string>();
       for (const list of weightedLists) {
         for (const item of list.items) seen.add(item.normalizedUrl);
@@ -444,8 +453,7 @@ export class SearchRouter {
         setTimeout(() => resolve("soft_timeout"), this.#autoSoftTimeoutMs)
       );
       const race = await Promise.race([allDone.then(() => "done" as const), softTimer]);
-      const totalCollected = countCollected();
-      if (race === "soft_timeout" && totalCollected >= input.minResults) {
+      if (race === "soft_timeout" && countCollected() >= input.minResults) {
         hedgeController.abort();
         for (const route of batch) {
           if (!settled.has(route.metadata.id)) {
@@ -478,10 +486,11 @@ export class SearchRouter {
     } else {
       const limit = input.strategy === "single" ? 1 : candidates.length;
       for (const route of candidates.slice(0, limit)) {
+        if (signal.aborted) break;
         const list = await runOne(route);
         if (list.length > 0) {
           weightedLists.push({ items: list, weight: route.weight });
-          if (list.length >= input.minResults) break;
+          if ((strictFreshness ? countCollected() : list.length) >= input.minResults) break;
         }
       }
     }
@@ -575,6 +584,7 @@ export class SearchRouter {
     const { results, deduplicatedCount, unverifiedFreshnessCount } = reciprocalRankFusion(
       weightedLists,
       {
+        now: rankingNow,
         ...(applyFreshness && input.freshness ? { freshness: input.freshness } : {}),
         ...(applyFreshness && input.strictFilters ? { strictFreshness: true } : {}),
         ...(effectiveIncludeCount === 1 ? {} : { maxPerDomain: 2 })

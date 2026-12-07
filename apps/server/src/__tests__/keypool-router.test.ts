@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildRoutesFromDb, SearchService } from "../app/search-service.js";
 import type { AppConfig } from "../config.js";
 import { DEFAULT_CONTENT_MAX_CHARS } from "../core/normalizer.js";
@@ -238,6 +238,46 @@ describe("SearchRouter & CircuitBreaker", () => {
     expect(res.providersUsed).toEqual(["duckduckgo"]);
     expect(res.results[0]?.title).toBe("Fallback Hit");
   });
+
+  it.each(["auto", "parallel", "fallback"] as const)(
+    "%s continues to a compatible provider when its first results are stale",
+    async (strategy) => {
+      const now = Date.now();
+      const recent = new Date(now).toISOString();
+      const stale = new Date(now - 10 * 86_400_000).toISOString();
+      const compatibleRoutes = [tavilyMetadata, exaMetadata, serperMetadata].map((metadata, index) => ({
+        metadata,
+        enabled: true,
+        priority: index + 1,
+        weight: 1,
+        timeoutMs: 1_000,
+        async execute() {
+          const url = `https://example.com/${metadata.id}`;
+          return {
+            output: {
+              items: [
+                { title: metadata.name, url, snippet: "Result", publishedAt: index < 2 ? stale : recent }
+              ],
+              rawCount: 1
+            }
+          };
+        }
+      }));
+      const router = new SearchRouter(compatibleRoutes, {
+        circuit: new CircuitBreaker(),
+        autoMaxProviders: 2,
+        parallelMaxProviders: 2
+      });
+      const response = await router.search(
+        SearchRequestSchema.parse({ query: "today", strategy, freshness: "day", strictFilters: true }),
+        { requestId: "strict-freshness-fallback" }
+      );
+
+      expect(response.results.map((result) => result.url)).toEqual(["https://example.com/serper"]);
+      expect(response.attempts).toHaveLength(3);
+      expect(response.ignoredFilters).toBeUndefined();
+    }
+  );
 
   it("handles soft language+freshness compound filters, news synergy, weighted RRF, timeout attempt logging, and cache subset reuse", async () => {
     const cache = new TtlCache(100);
@@ -804,6 +844,7 @@ describe("SearchRouter & CircuitBreaker", () => {
     const { sqlite, db } = openDatabase(":memory:");
     try {
       const fetchCache = new TtlCache(50);
+      const debug = vi.fn();
       const url = "https://example.com/long-article";
       const key = `fetch:v3:${createHash("sha256").update(url).digest("hex")}`;
       fetchCache.set(
@@ -815,6 +856,7 @@ describe("SearchRouter & CircuitBreaker", () => {
           content: "0123456789abcdefghij",
           contentType: "text/plain",
           kind: "text",
+          qualityNotes: [{ code: "thin_extraction", message: "Sample warning" }],
           fetchedAt: "2026-12-05T00:00:00Z"
         },
         3_600
@@ -825,7 +867,8 @@ describe("SearchRouter & CircuitBreaker", () => {
         fetchCache,
         registry: new ProviderRegistry([]),
         circuit: new CircuitBreaker(),
-        config: { PROVIDER_TIMEOUT_MS: 5_000, SEARCH_LOG_QUERY_TEXT: true } as AppConfig
+        config: { PROVIDER_TIMEOUT_MS: 5_000, SEARCH_LOG_QUERY_TEXT: true } as AppConfig,
+        logger: { debug }
       });
 
       const page1 = await service.fetch(url, 8, undefined, 0);
@@ -879,6 +922,25 @@ describe("SearchRouter & CircuitBreaker", () => {
       const section = await service.fetch(url, 30, undefined, partTwo?.offset);
       expect(section).toMatchObject({ cacheHit: true, content: "## Part Two\n\nThe target paragr" });
       expect(section.headings).toBeUndefined();
+
+      expect(debug).toHaveBeenNthCalledWith(1, {
+        event: "fetch",
+        status: "success",
+        cacheHit: true,
+        kind: "text",
+        qualityCodes: ["thin_extraction"],
+        latencyMs: expect.any(Number)
+      });
+      await expect(service.fetch("https://127.0.0.1/", 200)).rejects.toMatchObject({
+        code: "ssrf_blocked"
+      });
+      expect(debug).toHaveBeenLastCalledWith({
+        event: "fetch",
+        status: "error",
+        cacheHit: false,
+        errorCode: "ssrf_blocked",
+        latencyMs: expect.any(Number)
+      });
     } finally {
       sqlite.close();
     }

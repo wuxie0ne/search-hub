@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
+import type { Logger } from "pino";
 import type { AppConfig } from "../config.js";
 import { indexMarkdownHeadings } from "../core/markdown-headings.js";
 import {
@@ -24,6 +25,7 @@ import {
   type RouterErrorDetails,
   type SearchRouter
 } from "../router/router.js";
+import { FetchError } from "../security/fetch-diagnostics.js";
 import { fetchPublicText } from "../security/ssrf.js";
 
 export interface SearchAccess {
@@ -94,6 +96,7 @@ export class SearchService {
   readonly #registry: ProviderRegistry;
   readonly #circuit: CircuitBreaker;
   readonly #config: AppConfig;
+  readonly #logger: Pick<Logger, "debug"> | undefined;
 
   constructor(deps: {
     router: SearchRouter;
@@ -102,6 +105,7 @@ export class SearchService {
     registry: ProviderRegistry;
     circuit: CircuitBreaker;
     config: AppConfig;
+    logger?: Pick<Logger, "debug">;
   }) {
     this.#router = deps.router;
     this.#db = deps.db;
@@ -109,6 +113,7 @@ export class SearchService {
     this.#registry = deps.registry;
     this.#circuit = deps.circuit;
     this.#config = deps.config;
+    this.#logger = deps.logger;
   }
 
   async search(
@@ -181,18 +186,38 @@ export class SearchService {
     offset = 0,
     headingsOnly = false
   ): Promise<FetchResponse> {
+    const startedAt = performance.now();
     const key = `fetch:v3:${createHash("sha256").update(url).digest("hex")}`;
     let cached = this.#fetchCache.get<FetchedPage>(key);
     const cacheHit = Boolean(cached);
 
     if (!cached) {
-      const { truncated: _truncated, ...page } = await fetchPublicText(url, {
-        timeoutMs: this.#config.PROVIDER_TIMEOUT_MS,
-        ...(signal ? { signal } : {})
-      });
-      cached = page;
-      this.#fetchCache.set(key, cached, 3_600);
+      try {
+        const { truncated: _truncated, ...page } = await fetchPublicText(url, {
+          timeoutMs: this.#config.PROVIDER_TIMEOUT_MS,
+          ...(signal ? { signal } : {})
+        });
+        cached = page;
+        this.#fetchCache.set(key, cached, 3_600);
+      } catch (error) {
+        this.#logger?.debug({
+          event: "fetch",
+          status: "error",
+          cacheHit,
+          errorCode: error instanceof FetchError ? error.code : "fetch_failed",
+          latencyMs: Math.round(performance.now() - startedAt)
+        });
+        throw error;
+      }
     }
+    this.#logger?.debug({
+      event: "fetch",
+      status: "success",
+      cacheHit,
+      kind: cached.kind,
+      qualityCodes: cached.qualityNotes?.map((note) => note.code) ?? [],
+      latencyMs: Math.round(performance.now() - startedAt)
+    });
 
     const totalLength = cached.content.length;
     if (headingsOnly) {

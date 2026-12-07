@@ -168,6 +168,11 @@ pnpm exec tsx scripts/test-search-real.ts --cases docs/benchmark-cases.json
 
 ## 七、质量基线与回归变更日志（Changelog）
 
+### 2026-12-07 — 严格时效下按可用结果继续兜底
+
+- **固定样例**：两家主渠道各返回一条十天前的结果，第三家兼容渠道返回当天结果。旧版 `auto` 在过滤前计满 `minResults=1`，尝试两家渠道后返回 0 条。修复后 `auto`、`parallel` 和 `fallback` 均继续尝试第三家，并返回符合时效条件的 1 条结果。
+- **验收范围**：仅在启用严格时效筛选时按最终融合可保留的去重结果计数。沿用单请求时限、现有对无日期结果的标记和非严格筛选策略。本轮使用离线供应商样例，线上延迟、token、官方文档召回和中文搜索基线仍沿用上一轮。
+
 ### 2026-12-07 — 按需大纲与章节定位
 
 - **公开 URL 单轮实测**：arXiv `1706.03762v7` 的 53,068 字符正文返回 30 个标题，序列化大纲 1,703 字符。第二次按大纲返回的偏移直接命中 `6.2 Model Variations` 和 Table 3，8,000 字符正文来自缓存。两次序列化结果共 10,301 字符（按 chars/3.5 约 2,943 token），首次抓取 649 ms，缓存续读低于 1 ms。Drizzle Overview 和 Hono AWS Lambda 页面分别得到 6 个和 9 个标题。Hono 当前文档中的 `Access RequestContext` 章节示例使用 `c.env.event.requestContext`，调研中的 `getRequestContext` 字符串已从此样例的验收条件移除。
