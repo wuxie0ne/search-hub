@@ -187,7 +187,7 @@ export class SearchService {
     headingsOnly = false
   ): Promise<FetchResponse> {
     const startedAt = performance.now();
-    const key = `fetch:v3:${createHash("sha256").update(url).digest("hex")}`;
+    const key = `fetch:v4:${createHash("sha256").update(url).digest("hex")}`;
     let cached = this.#fetchCache.get<FetchedPage>(key);
     const cacheHit = Boolean(cached);
 

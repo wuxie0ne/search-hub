@@ -846,7 +846,7 @@ describe("SearchRouter & CircuitBreaker", () => {
       const fetchCache = new TtlCache(50);
       const debug = vi.fn();
       const url = "https://example.com/long-article";
-      const key = `fetch:v3:${createHash("sha256").update(url).digest("hex")}`;
+      const key = `fetch:v4:${createHash("sha256").update(url).digest("hex")}`;
       fetchCache.set(
         key,
         {

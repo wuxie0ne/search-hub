@@ -1,4 +1,5 @@
 import { lookup as dnsLookup } from "node:dns/promises";
+import { addAbortListener } from "node:events";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
@@ -8,10 +9,11 @@ import { load } from "cheerio";
 import { parseHTML } from "linkedom";
 import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
-import type { FetchedPage } from "../core/types.js";
+import type { FetchedPage, FetchQualityNote } from "../core/types.js";
 import {
   assessHtmlExtraction,
   FetchError,
+  looksLikeMarkdownSource,
   readMediaType,
   sniffPayload,
   unsupportedPayload,
@@ -126,7 +128,11 @@ export function validatePublicUrl(input: string | URL): URL {
   return url;
 }
 
-async function resolvePublicIp(hostname: string): Promise<{ address: string; family: 4 | 6 }> {
+async function resolvePublicIp(
+  hostname: string,
+  signal: AbortSignal
+): Promise<{ address: string; family: 4 | 6 }> {
+  signal.throwIfAborted();
   const bare = hostname.replace(/^\[|\]$/g, "");
   const ipVer = isIP(bare);
   if (ipVer === 4 || ipVer === 6) {
@@ -136,11 +142,18 @@ async function resolvePublicIp(hostname: string): Promise<{ address: string; fam
     return { address: bare, family: ipVer };
   }
   let records: Array<{ address: string; family: number }>;
+  let abortListener: Disposable | undefined;
   try {
-    records = await dnsLookup(bare, { all: true, verbatim: true });
+    const aborted = new Promise<never>((_, reject) => {
+      abortListener = addAbortListener(signal, () => reject(signal.reason));
+    });
+    records = await Promise.race([dnsLookup(bare, { all: true, verbatim: true }), aborted]);
   } catch (error) {
+    signal.throwIfAborted();
     const msg = error instanceof Error ? error.message : "DNS lookup failed";
     throw new FetchError("dns_error", `DNS resolution failed for ${bare}: ${msg}`);
+  } finally {
+    abortListener?.[Symbol.dispose]();
   }
   const safe = records.find((r) => !isBlockedIpAddress(r.address));
   if (!safe) throw new FetchError("ssrf_blocked", "Target host resolved to a blocked IP address");
@@ -205,7 +218,8 @@ export async function requestPublicHttp(options: {
 
   try {
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-      const resolved = await resolvePublicIp(current.hostname);
+      const resolved = await resolvePublicIp(current.hostname, signal);
+      signal.throwIfAborted();
       const lookup: LookupFunction = (_host, opts, cb) => {
         if (opts && typeof opts === "object" && opts.all) {
           (
@@ -305,7 +319,7 @@ export async function requestPublicHttp(options: {
     }
     throw new FetchError("too_many_redirects", "Too many redirects");
   } catch (error) {
-    throw classifyHttpError(error, timeoutSignal, timeoutMs);
+    throw classifyHttpError(error, signal, timeoutMs);
   }
 }
 
@@ -505,6 +519,26 @@ const DEFAULT_FETCH_HEADERS: Record<string, string> = {
   "Accept-Encoding": "gzip, deflate, br"
 };
 
+const HTML_ONLY_ACCEPT = "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8";
+
+function readPageRepresentation(res: HttpResult): Omit<FetchedPage, "fetchedAt" | "qualityNotes"> {
+  if (res.status < 200 || res.status >= 300) throw upstreamFetchError(res.status, res.url);
+
+  const contentType = readMediaType(res.headers["content-type"]);
+  const kind = sniffPayload(res.body, contentType, res.url);
+  if (kind === "pdf" || kind === "binary") throw unsupportedPayload(kind, contentType, res.url);
+  const raw = res.body.toString("utf8");
+  const parsed = kind === "html" ? htmlToCleanMarkdown(raw, res.url) : undefined;
+  return {
+    url: res.url,
+    kind,
+    ...(contentType ? { contentType } : {}),
+    ...(parsed?.title ? { title: parsed.title } : {}),
+    ...(parsed?.publishedAt ? { publishedAt: parsed.publishedAt } : {}),
+    content: parsed?.markdown ?? raw
+  };
+}
+
 export async function fetchPublicText(
   url: string,
   options: { maxCharacters?: number; timeoutMs: number; signal?: AbortSignal }
@@ -520,13 +554,13 @@ export async function fetchPublicText(
       truncated
     };
   }
-  const requestPage = (target: string) =>
+  const requestPage = (target: string, headers: Record<string, string>, signal?: AbortSignal) =>
     requestPublicHttp({
       url: target,
-      headers: DEFAULT_FETCH_HEADERS,
+      headers,
       timeoutMs: options.timeoutMs,
       maxBytes: 2 * 1024 * 1024,
-      ...(options.signal ? { signal: options.signal } : {}),
+      ...(signal ? { signal } : {}),
       strictContentEncoding: true,
       checkSuccessfulHeaders(headers, finalUrl) {
         const contentType = readMediaType(headers["content-type"]);
@@ -537,7 +571,7 @@ export async function fetchPublicText(
   const rawGithubUrl = toGithubRawUrl(source.toString());
   if (rawGithubUrl) {
     try {
-      const rawRes = await requestPage(rawGithubUrl);
+      const rawRes = await requestPage(rawGithubUrl, DEFAULT_FETCH_HEADERS, options.signal);
       const contentType = readMediaType(rawRes.headers["content-type"]);
       if (rawRes.status >= 200 && rawRes.status < 300) {
         const kind = sniffPayload(rawRes.body, contentType, rawRes.url);
@@ -572,34 +606,66 @@ export async function fetchPublicText(
     }
   }
 
-  const res = await requestPage(source.toString());
-  if (res.status < 200 || res.status >= 300) {
-    throw upstreamFetchError(res.status, res.url);
+  const deadline = AbortSignal.timeout(options.timeoutMs);
+  const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+  const target = source.toString();
+  const originalResponse = await requestPage(target, DEFAULT_FETCH_HEADERS, signal);
+  const original = readPageRepresentation(originalResponse);
+  let page = original;
+  let bodyBytes = originalResponse.body.length;
+  const qualityNotes: FetchQualityNote[] = [];
+
+  if (!rawGithubUrl && looksLikeMarkdownSource(original.kind, original.content)) {
+    try {
+      const htmlResponse = await requestPage(
+        target,
+        { ...DEFAULT_FETCH_HEADERS, Accept: HTML_ONLY_ACCEPT },
+        signal
+      );
+      const candidate = readPageRepresentation(htmlResponse);
+      if (candidate.kind === "html" && candidate.content) {
+        page = candidate;
+        bodyBytes = htmlResponse.body.length;
+        qualityNotes.push({
+          code: "markdown_representation_rejected",
+          message:
+            "The negotiated Markdown representation was not usable; the HTML rendering was used instead.",
+          htmlBytes: bodyBytes,
+          extractedChars: original.content.length
+        });
+      } else if (looksLikeMarkdownSource(candidate.kind, candidate.content)) {
+        qualityNotes.push({
+          code: "markdown_fallback_ineffective",
+          message:
+            "The HTML request also returned Markdown source. The original representation was kept."
+        });
+      } else {
+        qualityNotes.push({
+          code: "markdown_fallback_failed",
+          message:
+            "The HTML request returned no readable HTML. The original representation was kept."
+        });
+      }
+    } catch (error) {
+      const reason =
+        error instanceof FetchError ? (error.httpStatus ?? error.code) : "fetch_failed";
+      qualityNotes.push({
+        code: "markdown_fallback_failed",
+        message: `The HTML request failed (${reason}). The original representation was kept.`
+      });
+    }
+    if (options.signal?.aborted) throw new FetchError("timeout", "Request aborted");
   }
-  const contentType = readMediaType(res.headers["content-type"]);
-  const kind = sniffPayload(res.body, contentType, res.url);
-  if (kind === "pdf" || kind === "binary") throw unsupportedPayload(kind, contentType, res.url);
-  const raw = res.body.toString("utf8");
-  let title: string | undefined;
-  let publishedAt: string | undefined;
-  let text = raw;
-  if (kind === "html") {
-    const converted = htmlToCleanMarkdown(raw, res.url);
-    title = converted.title;
-    publishedAt = converted.publishedAt;
-    text = converted.markdown;
+  if (page.kind === "html") {
+    const extractionNote = assessHtmlExtraction(page.content, bodyBytes);
+    if (extractionNote) qualityNotes.push(extractionNote);
   }
-  const qualityNote = kind === "html" ? assessHtmlExtraction(text, res.body.length) : undefined;
   const limit = options.maxCharacters;
-  const truncated = limit !== undefined ? text.length > limit : false;
+  const truncated = limit !== undefined && page.content.length > limit;
   return {
-    url: res.url,
-    ...(title ? { title } : {}),
-    ...(publishedAt ? { publishedAt } : {}),
-    ...(contentType ? { contentType } : {}),
-    kind,
-    ...(qualityNote ? { qualityNotes: [qualityNote] } : {}),
-    content: limit !== undefined ? text.slice(0, limit) : text,
+    ...page,
+    ...(qualityNotes.length > 0 ? { qualityNotes } : {}),
+    content: truncated ? page.content.slice(0, limit) : page.content,
     truncated,
     fetchedAt: new Date().toISOString()
   };

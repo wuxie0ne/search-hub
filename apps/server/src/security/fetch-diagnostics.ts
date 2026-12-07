@@ -148,6 +148,16 @@ export function sniffPayload(
   return "text";
 }
 
+export function looksLikeMarkdownSource(kind: FetchPayloadKind, text: string): boolean {
+  if (kind !== "text" && kind !== "markdown") return false;
+  const sample = text.slice(0, 8_000);
+  return (
+    /^---\r?\n[\s\S]{0,2000}?\r?\n---[ \t]*\r?\n/.test(sample) ||
+    (sample.match(/^ {0,3}<\/?[A-Z][\w.$:-]*(?=[\s/>])/gm)?.length ?? 0) >= 3 ||
+    sample.includes("{/*")
+  );
+}
+
 export function unsupportedPayload(
   kind: "pdf" | "binary",
   contentType: string | undefined,
