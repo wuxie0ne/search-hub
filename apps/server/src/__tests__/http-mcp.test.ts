@@ -84,11 +84,15 @@ describe("HTTP API integration", () => {
     });
     expect(credRes.status).toBe(201);
 
-    // Create API token with providers:read only
+    // Create an API token without search access
     const tokRes = await app.request("/api/admin/v1/tokens", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
-      body: JSON.stringify({ name: "agent-1", scopes: ["providers:read"], rpmLimit: 2 })
+      body: JSON.stringify({
+        name: "agent-1",
+        scopes: ["providers:read", "fetch:read"],
+        rpmLimit: 2
+      })
     });
     expect(tokRes.status).toBe(201);
     const tokJson = (await tokRes.json()) as { token: { plaintextToken: string } };
@@ -107,10 +111,24 @@ describe("HTTP API integration", () => {
       body: JSON.stringify({ query: "hello" })
     });
     expect(searchRes.status).toBe(403);
+
+    const blockedFetch = await app.request("/api/v1/fetch", {
+      method: "POST",
+      headers: { Authorization: bearer, "Content-Type": "application/json" },
+      body: JSON.stringify({ url: "http://127.0.0.1/secret" })
+    });
+    expect(blockedFetch.status).toBe(502);
+    expect(await blockedFetch.json()).toMatchObject({
+      error: { code: "ssrf_blocked", details: { hint: expect.any(String) } }
+    });
   });
 
   it("serves compact MCP search_web responses by default and forwards filters in search_many", async () => {
-    const recordedRequests: Array<{ maxResults: number; freshness?: string | undefined; includeDomains: string[] }> = [];
+    const recordedRequests: Array<{
+      maxResults: number;
+      freshness?: string | undefined;
+      includeDomains: string[];
+    }> = [];
     container.router.updateRoutes([
       {
         metadata: tavilyMetadata,
@@ -519,9 +537,10 @@ describe("HTTP API integration", () => {
         arguments: { url: "http://127.0.0.1/secret", offset: 0 }
       });
       expect(blockedFetch.isError).toBe(true);
-      expect((blockedFetch.structuredContent as Record<string, unknown>).errorCode).toBe(
-        "ssrf_blocked"
-      );
+      expect(blockedFetch.structuredContent).toMatchObject({
+        errorCode: "ssrf_blocked",
+        hint: expect.any(String)
+      });
 
       const manyFetch = await mcpClient.callTool({
         name: "fetch_many",
@@ -539,7 +558,7 @@ describe("HTTP API integration", () => {
       const manyPages = (manyFetch.structuredContent as { pages: Array<Record<string, unknown>> })
         .pages;
       expect(manyPages).toHaveLength(6);
-      expect(manyPages[0]?.errorCode).toBe("ssrf_blocked");
+      expect(manyPages[0]).toMatchObject({ errorCode: "ssrf_blocked", hint: expect.any(String) });
     } finally {
       await mcpClient.close();
       await mcpServer.close();

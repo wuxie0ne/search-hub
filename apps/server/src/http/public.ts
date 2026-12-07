@@ -14,7 +14,7 @@ import {
   SearchStrategySchema
 } from "../core/types.js";
 import { RouterError } from "../router/router.js";
-import { FetchError } from "../security/ssrf.js";
+import { describeFetchError } from "../security/fetch-diagnostics.js";
 import { enforceTokenLimits, jsonError, requireTokenScope, type AppEnv } from "./middleware.js";
 
 export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
@@ -144,21 +144,8 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
       );
       return c.json({ requestId: c.get("requestId"), ...page });
     } catch (error) {
-      if (error instanceof FetchError) {
-        return jsonError(
-          c,
-          502,
-          error.code,
-          error.message,
-          error.httpStatus !== undefined ? { httpStatus: error.httpStatus } : undefined
-        );
-      }
-      return jsonError(
-        c,
-        502,
-        "fetch_failed",
-        error instanceof Error ? error.message : "Failed to fetch URL"
-      );
+      const { code, message, details } = describeFetchError(error);
+      return jsonError(c, 502, code, message, details);
     }
   });
 

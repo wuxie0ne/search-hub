@@ -146,16 +146,31 @@ export interface SearchResponse {
   readonly attempts: readonly AttemptRecord[];
 }
 
-export interface FetchResponse {
+export type FetchPayloadKind = "html" | "text" | "markdown" | "json" | "pdf" | "binary";
+
+export interface FetchQualityNote {
+  readonly code: string;
+  readonly message: string;
+  readonly htmlBytes?: number;
+  readonly extractedChars?: number;
+}
+
+export interface FetchedPage {
   readonly url: string;
   readonly title?: string;
   readonly publishedAt?: string;
   readonly content: string;
+  readonly contentType?: string;
+  readonly kind: Exclude<FetchPayloadKind, "pdf" | "binary">;
+  readonly qualityNotes?: readonly FetchQualityNote[];
+  readonly fetchedAt: string;
+}
+
+export interface FetchResponse extends FetchedPage {
   readonly offset: number;
   readonly totalLength: number;
   readonly truncated: boolean;
   readonly nextOffset: number | null;
-  readonly fetchedAt: string;
   readonly cacheHit: boolean;
 }
 

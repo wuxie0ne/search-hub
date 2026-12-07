@@ -8,6 +8,17 @@ import { load } from "cheerio";
 import { parseHTML } from "linkedom";
 import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
+import type { FetchedPage } from "../core/types.js";
+import {
+  assessHtmlExtraction,
+  FetchError,
+  readMediaType,
+  sniffPayload,
+  unsupportedPayload,
+  upstreamFetchError
+} from "./fetch-diagnostics.js";
+
+export { FetchError, type FetchErrorCode } from "./fetch-diagnostics.js";
 
 const MAX_REDIRECTS = 5;
 const ALLOWED_PORTS = new Set(["", "80", "443"]);
@@ -86,28 +97,6 @@ export function isBlockedIpAddress(address: string): boolean {
     return false;
   }
   return true;
-}
-
-export type FetchErrorCode =
-  | "invalid_url"
-  | "ssrf_blocked"
-  | "dns_error"
-  | "tls_error"
-  | "timeout"
-  | "http_error"
-  | "response_too_large"
-  | "too_many_redirects"
-  | "network_error";
-
-export class FetchError extends Error {
-  readonly code: FetchErrorCode;
-  readonly httpStatus?: number;
-  constructor(code: FetchErrorCode, message: string, httpStatus?: number) {
-    super(message);
-    this.name = "FetchError";
-    this.code = code;
-    if (httpStatus !== undefined) this.httpStatus = httpStatus;
-  }
 }
 
 export function validatePublicUrl(input: string | URL): URL {
@@ -204,6 +193,8 @@ export async function requestPublicHttp(options: {
   timeoutMs?: number;
   maxBytes?: number;
   signal?: AbortSignal;
+  checkSuccessfulHeaders?: (headers: HttpResult["headers"], url: string) => void;
+  strictContentEncoding?: boolean;
 }): Promise<HttpResult> {
   let current = validatePublicUrl(options.url);
   const maxBytes = options.maxBytes ?? 8 * 1024 * 1024;
@@ -249,6 +240,17 @@ export async function requestPublicHttp(options: {
         continue;
       }
 
+      const status = res.statusCode ?? 500;
+      const finalUrl = current.toString();
+      if (options.checkSuccessfulHeaders && status >= 200 && status < 300) {
+        try {
+          options.checkSuccessfulHeaders(res.headers, finalUrl);
+        } catch (error) {
+          res.destroy();
+          throw error;
+        }
+      }
+
       const chunks: Buffer[] = [];
       let total = 0;
       for await (const chunk of res) {
@@ -266,29 +268,36 @@ export async function requestPublicHttp(options: {
         .split(",")[0]
         ?.trim();
       let body = rawBody;
-      if (encoding === "gzip" || encoding === "x-gzip") {
+      const decompress =
+        encoding === "gzip" || encoding === "x-gzip"
+          ? gunzipSync
+          : encoding === "deflate"
+            ? inflateSync
+            : encoding === "br"
+              ? brotliDecompressSync
+              : undefined;
+      if (decompress) {
         try {
-          body = gunzipSync(rawBody, { maxOutputLength: maxBytes });
-        } catch {
-          body = rawBody;
-        }
-      } else if (encoding === "deflate") {
-        try {
-          body = inflateSync(rawBody, { maxOutputLength: maxBytes });
-        } catch {
-          body = rawBody;
-        }
-      } else if (encoding === "br") {
-        try {
-          body = brotliDecompressSync(rawBody, { maxOutputLength: maxBytes });
-        } catch {
-          body = rawBody;
+          body = decompress(rawBody, { maxOutputLength: maxBytes });
+        } catch (error) {
+          if (options.strictContentEncoding && status >= 200 && status < 300) {
+            if ((error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") {
+              throw new FetchError(
+                "response_too_large",
+                `Decoded response exceeded ${maxBytes} bytes limit`
+              );
+            }
+            throw new FetchError(
+              "invalid_content_encoding",
+              "Upstream response could not be decoded"
+            );
+          }
         }
       }
 
       return {
-        status: res.statusCode ?? 500,
-        url: current.toString(),
+        status,
+        url: finalUrl,
         headers: res.headers,
         body
       };
@@ -299,7 +308,8 @@ export async function requestPublicHttp(options: {
   }
 }
 
-const GITHUB_RAW_TEXT_EXT = /\.(?:md|mdx|txt|ts|tsx|js|jsx|mjs|cjs|py|go|rs|json|ya?ml|toml|sql|sh|css|html|xml)$/i;
+const GITHUB_RAW_TEXT_EXT =
+  /\.(?:md|mdx|txt|ts|tsx|js|jsx|mjs|cjs|py|go|rs|json|ya?ml|toml|sql|sh|css|html|xml)$/i;
 const GITHUB_RAW_BASENAME = /^(?:Dockerfile|Makefile|LICENSE|README(?:\.[^.]+)?|\.env\.example)$/i;
 
 /** Convert a GitHub `/blob/` text/code file URL to its `raw.githubusercontent.com` counterpart. */
@@ -497,74 +507,87 @@ const DEFAULT_FETCH_HEADERS: Record<string, string> = {
 export async function fetchPublicText(
   url: string,
   options: { maxCharacters?: number; timeoutMs: number; signal?: AbortSignal }
-): Promise<{
-  url: string;
-  title?: string;
-  publishedAt?: string;
-  content: string;
-  truncated: boolean;
-  fetchedAt: string;
-}> {
-  const rawGithubUrl = toGithubRawUrl(url);
+): Promise<FetchedPage & { truncated: boolean }> {
+  const source = validatePublicUrl(url);
+  const requestPage = (target: string) =>
+    requestPublicHttp({
+      url: target,
+      headers: DEFAULT_FETCH_HEADERS,
+      timeoutMs: options.timeoutMs,
+      maxBytes: 2 * 1024 * 1024,
+      ...(options.signal ? { signal: options.signal } : {}),
+      strictContentEncoding: true,
+      checkSuccessfulHeaders(headers, finalUrl) {
+        const contentType = readMediaType(headers["content-type"]);
+        if (contentType === "application/pdf")
+          throw unsupportedPayload("pdf", contentType, finalUrl);
+      }
+    });
+  const rawGithubUrl = toGithubRawUrl(source.toString());
   if (rawGithubUrl) {
     try {
-      const rawRes = await requestPublicHttp({
-        url: rawGithubUrl,
-        method: "GET",
-        headers: DEFAULT_FETCH_HEADERS,
-        timeoutMs: options.timeoutMs,
-        maxBytes: 2 * 1024 * 1024,
-        ...(options.signal ? { signal: options.signal } : {})
-      });
-      const rawCt = String(rawRes.headers["content-type"] ?? "").toLowerCase();
-      if (rawRes.status >= 200 && rawRes.status < 300 && !rawCt.includes("html")) {
-        const rawText = cleanGithubMarkdown(rawRes.body.toString("utf8"));
-        const parsedOrig = new URL(url);
-        const parts = parsedOrig.pathname.split("/").filter(Boolean);
-        const repoTitle = parts.length >= 5 ? `${parts[1]}/${parts.slice(4).join("/")}` : undefined;
-        const limit = options.maxCharacters;
-        const truncated = limit !== undefined ? rawText.length > limit : false;
-        return {
-          url: rawRes.url,
-          ...(repoTitle ? { title: repoTitle } : {}),
-          content: limit !== undefined ? rawText.slice(0, limit) : rawText,
-          truncated,
-          fetchedAt: new Date().toISOString()
-        };
+      const rawRes = await requestPage(rawGithubUrl);
+      const contentType = readMediaType(rawRes.headers["content-type"]);
+      if (rawRes.status >= 200 && rawRes.status < 300) {
+        const kind = sniffPayload(rawRes.body, contentType, rawRes.url);
+        if (kind === "pdf" || kind === "binary")
+          throw unsupportedPayload(kind, contentType, rawRes.url);
+        if (kind !== "html") {
+          const rawText = cleanGithubMarkdown(rawRes.body.toString("utf8"));
+          const parts = source.pathname.split("/").filter(Boolean);
+          const repoTitle =
+            parts.length >= 5 ? `${parts[1]}/${parts.slice(4).join("/")}` : undefined;
+          const limit = options.maxCharacters;
+          const truncated = limit !== undefined ? rawText.length > limit : false;
+          return {
+            url: rawRes.url,
+            ...(repoTitle ? { title: repoTitle } : {}),
+            ...(contentType ? { contentType } : {}),
+            kind,
+            content: limit !== undefined ? rawText.slice(0, limit) : rawText,
+            truncated,
+            fetchedAt: new Date().toISOString()
+          };
+        }
       }
-    } catch {
+    } catch (error) {
+      if (
+        options.signal?.aborted ||
+        (error instanceof FetchError && error.code === "unsupported_content_type")
+      ) {
+        throw error;
+      }
       // Fall back to fetching the original HTML URL
     }
   }
 
-  const res = await requestPublicHttp({
-    url,
-    method: "GET",
-    headers: DEFAULT_FETCH_HEADERS,
-    timeoutMs: options.timeoutMs,
-    maxBytes: 2 * 1024 * 1024,
-    ...(options.signal ? { signal: options.signal } : {})
-  });
+  const res = await requestPage(source.toString());
   if (res.status < 200 || res.status >= 300) {
-    throw new FetchError("http_error", `Upstream returned HTTP ${res.status}`, res.status);
+    throw upstreamFetchError(res.status, res.url);
   }
-  const contentType = String(res.headers["content-type"] ?? "").toLowerCase();
+  const contentType = readMediaType(res.headers["content-type"]);
+  const kind = sniffPayload(res.body, contentType, res.url);
+  if (kind === "pdf" || kind === "binary") throw unsupportedPayload(kind, contentType, res.url);
   const raw = res.body.toString("utf8");
   let title: string | undefined;
   let publishedAt: string | undefined;
   let text = raw;
-  if (contentType.includes("html") || /^\s*<!doctype html|^\s*<html/i.test(raw)) {
+  if (kind === "html") {
     const converted = htmlToCleanMarkdown(raw, res.url);
     title = converted.title;
     publishedAt = converted.publishedAt;
     text = converted.markdown;
   }
+  const qualityNote = kind === "html" ? assessHtmlExtraction(text, res.body.length) : undefined;
   const limit = options.maxCharacters;
   const truncated = limit !== undefined ? text.length > limit : false;
   return {
     url: res.url,
     ...(title ? { title } : {}),
     ...(publishedAt ? { publishedAt } : {}),
+    ...(contentType ? { contentType } : {}),
+    kind,
+    ...(qualityNote ? { qualityNotes: [qualityNote] } : {}),
     content: limit !== undefined ? text.slice(0, limit) : text,
     truncated,
     fetchedAt: new Date().toISOString()

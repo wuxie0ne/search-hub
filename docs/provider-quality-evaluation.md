@@ -168,6 +168,12 @@ pnpm exec tsx scripts/test-search-real.ts --cases docs/benchmark-cases.json
 
 ## 七、质量基线与回归变更日志（Changelog）
 
+### 2026-12-07 — 网页抓取类型与失败诊断
+
+- **匿名公开 URL 单轮实测**：arXiv PDF `2604.10739v1`（原先返回 512,506 字符乱码）与 `1706.03762v7`（原先触发 2 MiB 上限）均在响应头阶段拒绝，分别耗时 114 / 107 ms。诊断对象均为 387 字节，各包含保留论文版本号的 HTML 和摘要候选。耗时含网络请求，单轮数据仅作基线。
+- **正文回归**：Drizzle Overview 5,683 字符、Hono `llms.txt` 5,925 字符、GitHub raw Migration 8,006 字符、arXiv HTML 53,068 字符和摘要 1,788 字符，均与调研基线长度一致且无提取告警。Next.js PR #72905 提取 1,504 字符并报告 `thin_extraction`（约 270 KB 解压后的 HTML）。低提取比例仅作提示，长时间线噪音仍需站点级回归。
+- **边界与契约**：REST 通过 `error.details` 返回诊断，MCP 在单页错误或批量逐页错误中返回同一组字段。网页抓取的 2 MiB 上限同时约束传输和解压后的正文。固定样例覆盖误标 PDF/HTML、GitHub raw、大小限制和重定向验证。本轮范围为网页阅读，搜索排名、中文搜索、时效和过滤器沿用既有基线。
+
 ### 2026-12-05 (B) — 渠道目录精简调优与高性价比补位（16 → 13 渠道）
 
 - **精简低性价比/冗余渠道（5 个）**：移除 `serpapi`（与 `serper` 重叠且更贵）、`kagi`（无长期免费额度）、`perplexity`（重合成非原始检索）、`firecrawl` / `jina`（搜索非核心优势，正文抓取代由内置 SSRF Readability+Turndown 承担）。

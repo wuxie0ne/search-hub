@@ -4,6 +4,7 @@ import type { AppConfig } from "../config.js";
 import {
   ProviderError,
   type AttemptRecord,
+  type FetchedPage,
   type FetchResponse,
   type ProviderCapability,
   type ProviderMetadata,
@@ -83,14 +84,6 @@ export function summarizeProviderStatus(items: readonly ProviderStatusItem[]): {
     }
   }
   return { usable, unusable };
-}
-
-interface CachedFullPage {
-  readonly url: string;
-  readonly title?: string;
-  readonly publishedAt?: string;
-  readonly content: string;
-  readonly fetchedAt: string;
 }
 
 export class SearchService {
@@ -186,22 +179,16 @@ export class SearchService {
     signal?: AbortSignal,
     offset = 0
   ): Promise<FetchResponse> {
-    const key = `fetch:v2:${createHash("sha256").update(url).digest("hex")}`;
-    let cached = this.#fetchCache.get<CachedFullPage>(key);
+    const key = `fetch:v3:${createHash("sha256").update(url).digest("hex")}`;
+    let cached = this.#fetchCache.get<FetchedPage>(key);
     const cacheHit = Boolean(cached);
 
     if (!cached) {
-      const page = await fetchPublicText(url, {
+      const { truncated: _truncated, ...page } = await fetchPublicText(url, {
         timeoutMs: this.#config.PROVIDER_TIMEOUT_MS,
         ...(signal ? { signal } : {})
       });
-      cached = {
-        url: page.url,
-        ...(page.title ? { title: page.title } : {}),
-        ...(page.publishedAt ? { publishedAt: page.publishedAt } : {}),
-        content: page.content,
-        fetchedAt: page.fetchedAt
-      };
+      cached = page;
       this.#fetchCache.set(key, cached, 3_600);
     }
 
@@ -212,15 +199,12 @@ export class SearchService {
     const nextOffset = truncated ? safeOffset + content.length : null;
 
     return {
-      url: cached.url,
-      ...(cached.title ? { title: cached.title } : {}),
-      ...(cached.publishedAt ? { publishedAt: cached.publishedAt } : {}),
+      ...cached,
       content,
       offset: safeOffset,
       totalLength,
       truncated,
       nextOffset,
-      fetchedAt: cached.fetchedAt,
       cacheHit
     };
   }

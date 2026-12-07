@@ -805,7 +805,7 @@ describe("SearchRouter & CircuitBreaker", () => {
     try {
       const fetchCache = new TtlCache(50);
       const url = "https://example.com/long-article";
-      const key = `fetch:v2:${createHash("sha256").update(url).digest("hex")}`;
+      const key = `fetch:v3:${createHash("sha256").update(url).digest("hex")}`;
       fetchCache.set(
         key,
         {
@@ -813,6 +813,8 @@ describe("SearchRouter & CircuitBreaker", () => {
           title: "Long Article",
           publishedAt: "2026-12-04T08:00:00Z",
           content: "0123456789abcdefghij",
+          contentType: "text/plain",
+          kind: "text",
           fetchedAt: "2026-12-05T00:00:00Z"
         },
         3_600
@@ -832,6 +834,8 @@ describe("SearchRouter & CircuitBreaker", () => {
         title: "Long Article",
         publishedAt: "2026-12-04T08:00:00Z",
         content: "01234567",
+        contentType: "text/plain",
+        kind: "text",
         offset: 0,
         totalLength: 20,
         truncated: true,
