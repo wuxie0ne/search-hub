@@ -122,6 +122,73 @@ describe("public document fetching", () => {
     });
   });
 
+  it("renders GitHub PR descriptions, labels, and comments within one Markdown budget", async () => {
+    const url = "https://github.com/example/repo/pull/12";
+    const api = "https://api.github.com/repos/example/repo/issues/12";
+    const issue = {
+      title: "Fix options",
+      state: "closed",
+      user: { login: "maintainer" },
+      labels: [{ name: "bug" }],
+      body: `Preserve the original request.\n\n${"x".repeat(4_500)}`,
+      comments: 17,
+      pull_request: { merged_at: "2026-11-30T12:00:00Z" }
+    };
+    fixtures.set(api, { body: JSON.stringify(issue), headers: {} });
+    fixtures.set(`${api}/comments?per_page=8`, {
+      body: JSON.stringify(
+        Array.from({ length: 8 }, (_, i) => ({
+          id: i + 1,
+          body: "comment ".repeat(120),
+          user: null
+        }))
+      ),
+      headers: {}
+    });
+    const page = await fetchPublicText(url, options);
+    expect(page).toMatchObject({
+      url,
+      kind: "markdown",
+      contentType: "text/markdown",
+      qualityNotes: [{ code: "github_discussion_truncated" }]
+    });
+    expect(page.content).toContain("Preserve the original request.");
+    expect(page.content).toContain("· merged · @maintainer");
+    expect(page.content).toContain("Labels: bug");
+    expect(page.content).toContain(`${url}#issuecomment-1`);
+    expect(page.content.length).toBeLessThanOrEqual(6_000);
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.options.headers).not.toHaveProperty("Authorization");
+  });
+
+  it("reports GitHub rate limits and keeps the issue body when comments are limited", async () => {
+    const url = "https://github.com/example/repo/issues/12";
+    const api = "https://api.github.com/repos/example/repo/issues/12";
+    const headers = { "retry-after": "45" };
+    fixtures.set(api, { status: 403, headers });
+    const error = await fetchPublicText(url, options).catch(describeFetchError);
+    expect(error).toMatchObject({
+      code: "rate_limited",
+      details: { hint: expect.stringContaining("GitHub"), httpStatus: 403, retryAfterSec: 45 }
+    });
+    expect(requests.map(({ url }) => url)).toEqual([api]);
+
+    fixtures.set(api, {
+      headers: {},
+      body: JSON.stringify({
+        title: "Error report",
+        state: "open",
+        body: "Reproduction environment.",
+        comments: 1
+      })
+    });
+    fixtures.set(`${api}/comments?per_page=8`, { status: 429, headers });
+    await expect(fetchPublicText(url, options)).resolves.toMatchObject({
+      content: expect.stringContaining("Reproduction environment."),
+      qualityNotes: [{ code: "github_comments_unavailable", retryAfterSec: 45 }]
+    });
+  });
+
   it("reads mislabeled HTML and marks thin extraction before output truncation", async () => {
     const url = "https://example.com/read";
     const content =

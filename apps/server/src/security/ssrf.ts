@@ -17,6 +17,7 @@ import {
   unsupportedPayload,
   upstreamFetchError
 } from "./fetch-diagnostics.js";
+import { fetchGithubDiscussion } from "./github-discussion.js";
 
 export { FetchError, type FetchErrorCode } from "./fetch-diagnostics.js";
 
@@ -509,6 +510,16 @@ export async function fetchPublicText(
   options: { maxCharacters?: number; timeoutMs: number; signal?: AbortSignal }
 ): Promise<FetchedPage & { truncated: boolean }> {
   const source = validatePublicUrl(url);
+  const discussion = await fetchGithubDiscussion(source, options, requestPublicHttp);
+  if (discussion) {
+    const limit = options.maxCharacters;
+    const truncated = limit !== undefined && discussion.content.length > limit;
+    return {
+      ...discussion,
+      content: truncated ? discussion.content.slice(0, limit) : discussion.content,
+      truncated
+    };
+  }
   const requestPage = (target: string) =>
     requestPublicHttp({
       url: target,

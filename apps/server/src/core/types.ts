@@ -153,6 +153,7 @@ export interface FetchQualityNote {
   readonly message: string;
   readonly htmlBytes?: number;
   readonly extractedChars?: number;
+  readonly retryAfterSec?: number;
 }
 
 export interface FetchedPage {

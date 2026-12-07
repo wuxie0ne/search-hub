@@ -10,6 +10,7 @@ export type FetchErrorCode =
   | "response_too_large"
   | "too_many_redirects"
   | "network_error"
+  | "rate_limited"
   | "unsupported_content_type"
   | "invalid_content_encoding";
 
@@ -17,6 +18,7 @@ interface FetchErrorDetails {
   readonly contentType?: string;
   readonly kind?: FetchPayloadKind;
   readonly alternates?: readonly { kind: "full-text" | "abstract"; url: string }[];
+  readonly retryAfterSec?: number;
 }
 
 const hints: Record<FetchErrorCode, string> = {
@@ -31,6 +33,7 @@ const hints: Record<FetchErrorCode, string> = {
     "Use a smaller document, a specific chapter URL, or a text/API version. Pagination limits output only.",
   too_many_redirects: "Find the canonical URL and fetch it directly.",
   network_error: "Try again once or fetch an alternative public source.",
+  rate_limited: "Wait until the GitHub rate limit resets or search for an alternative public source.",
   unsupported_content_type: "Fetch an HTML, Markdown, or plain-text version of this resource.",
   invalid_content_encoding:
     "Find another text version of this resource or try again if the server error is temporary."
@@ -65,7 +68,7 @@ export function describeFetchError(error: unknown) {
     hint = "Try the arXiv abstract or search for another source containing the full text.";
   } else if (error.httpStatus === 404 || error.httpStatus === 410) {
     hint = "Search for the current URL or an authoritative copy of this page.";
-  } else if (error.httpStatus === 429) {
+  } else if (error.code === "http_error" && error.httpStatus === 429) {
     hint = "Wait before retrying or use another public source.";
   }
 

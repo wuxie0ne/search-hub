@@ -168,6 +168,11 @@ pnpm exec tsx scripts/test-search-real.ts --cases docs/benchmark-cases.json
 
 ## 七、质量基线与回归变更日志（Changelog）
 
+### 2026-12-07 — GitHub Issue/PR 匿名阅读
+
+- **公开 URL 单轮实测**：Next.js PR #72905 保留 `Use side_effect flag instead of depending as a strong dependency`，从 1,504 字符空壳变为 1,164 字符 Markdown（约 333 token，耗时 1,055 ms）。Node.js #53692 经 `/issues/` 链接实际指向已合并的 PR，正文和普通评论共 2,437 字符（约 696 token，947 ms），原 HTML 提取为 55,527 字符。Hono raw Migration 仍为 8,006 字符（236 ms）。字符和延迟均为单次采样。
+- **取舍**：匿名 API 走现有安全传输。有评论时取最多一页、每页 8 条，按 6,000 字符预算优先保留正文，省略内容时报告质量提示。[GitHub 匿名主限额](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)为每个出口 IP 每小时 60 次请求。评论接口限流时仍返回已取得的正文。固定样例验证 403 / 429 与 `retryAfterSec`，公开样例未触发限流。本轮没有对搜索排名、时效或过滤器开展新评测。
+
 ### 2026-12-07 — 网页抓取类型与失败诊断
 
 - **匿名公开 URL 单轮实测**：arXiv PDF `2604.10739v1`（原先返回 512,506 字符乱码）与 `1706.03762v7`（原先触发 2 MiB 上限）均在响应头阶段拒绝，分别耗时 114 / 107 ms。诊断对象均为 387 字节，各包含保留论文版本号的 HTML 和摘要候选。耗时含网络请求，单轮数据仅作基线。
