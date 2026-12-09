@@ -12,14 +12,14 @@ The HTTP transport validates Origin, Host/Origin rebinding settings, body size, 
 
 ## Tools
 
-| Tool                      | Use                                           | Scope            | Upstream effect                             |
-| ------------------------- | --------------------------------------------- | ---------------- | ------------------------------------------- |
-| `search_web`              | One unified search                            | `search:read`    | May consume provider quota                  |
-| `search_many`             | 1-5 independent directions                    | `search:read`    | May consume quota for each query            |
-| `fetch_url`               | Read a public source or its outline           | `fetch:read`     | The fetch cache can satisfy the request     |
-| `fetch_many`              | Read 1–10 public sources concurrently         | `fetch:read`     | Up to five concurrent fetches               |
-| `get_capabilities`        | Discover types, filters, providers, limits    | `providers:read` | No upstream call                            |
-| `get_provider_status`     | Sanitized health, latency, quota availability | `providers:read` | No upstream call                            |
+| Tool                  | Use                                           | Scope            | Upstream effect                         |
+| --------------------- | --------------------------------------------- | ---------------- | --------------------------------------- |
+| `search_web`          | One unified search                            | `search:read`    | May consume provider quota              |
+| `search_many`         | 1-5 independent directions                    | `search:read`    | May consume quota for each query        |
+| `fetch_url`           | Read a public source or its outline           | `fetch:read`     | The fetch cache can satisfy the request |
+| `fetch_many`          | Read 1–10 public sources concurrently         | `fetch:read`     | Up to five concurrent fetches           |
+| `get_capabilities`    | Discover types, filters, providers, limits    | `providers:read` | No upstream call                        |
+| `get_provider_status` | Sanitized health, latency, quota availability | `providers:read` | No upstream call                        |
 
 `research` is reserved for phase two. It must execute a bounded multi-step workflow rather than wrapping one search.
 
@@ -32,17 +32,9 @@ The HTTP transport validates Origin, Host/Origin rebinding settings, body size, 
 
 When a negotiated Markdown response looks like source markup, SearchHub requests HTML once within the same deadline. In `qualityNotes`, `markdown_representation_rejected` means the HTML rendering was used. `markdown_fallback_failed` and `markdown_fallback_ineffective` mean the original response was kept.
 
-## Prompts and resources
+## Registered surface
 
-Prompts: `quick_lookup`, `deep_research`, `technical_research`, `fact_check`, `latest_news`, `academic_review`.
-
-Resources:
-
-- `searchhub://capabilities`
-- `searchhub://provider-catalog`
-- `searchhub://agent-guidelines`
-- `searchhub://search-policy`
-- `searchhub://providers/{provider_id}/capabilities`
+The server registers the six tools above and `SERVER_INSTRUCTIONS`. It does not currently expose MCP prompts or resources; `research` remains reserved for phase two as noted above.
 
 ## Codex
 

@@ -67,11 +67,7 @@ const resolvedMcpEndpoint = computed(() => {
       mcpPath = "/mcp";
     }
   }
-  const normalizedPath = mcpPath
-    ? mcpPath.startsWith("/")
-      ? mcpPath
-      : `/${mcpPath}`
-    : "/mcp";
+  const normalizedPath = mcpPath ? (mcpPath.startsWith("/") ? mcpPath : `/${mcpPath}`) : "/mcp";
   return `${resolvedOrigin.value}${normalizedPath}`;
 });
 
@@ -133,7 +129,9 @@ onMounted(load);
         <span class="text-[12px] font-medium" style="color: var(--muted)">已启用渠道</span>
         <span class="num text-[26px] font-bold tracking-tight">
           {{ overview.enabledProviders }}
-          <span class="text-[15px] font-medium" style="color: var(--muted)">/ {{ overview.totalProviders }}</span>
+          <span class="text-[15px] font-medium" style="color: var(--muted)"
+            >/ {{ overview.totalProviders }}</span
+          >
         </span>
         <span class="text-[12px]" style="color: var(--muted)">精选搜索源运行态</span>
       </article>
@@ -142,14 +140,18 @@ onMounted(load);
         <span class="text-[12px] font-medium" style="color: var(--muted)">可用 API Key</span>
         <span class="num text-[26px] font-bold tracking-tight">
           {{ overview.activeCredentials }}
-          <span class="text-[15px] font-medium" style="color: var(--muted)">/ {{ overview.totalCredentials }}</span>
+          <span class="text-[15px] font-medium" style="color: var(--muted)"
+            >/ {{ overview.totalCredentials }}</span
+          >
         </span>
         <span class="text-[12px]" style="color: var(--muted)">Key 池健康凭据</span>
       </article>
 
       <article class="panel flex flex-col gap-1.5 p-4">
         <span class="text-[12px] font-medium" style="color: var(--muted)">24h 搜索请求</span>
-        <span class="num text-[26px] font-bold tracking-tight">{{ overview.stats24h.totalRequests }}</span>
+        <span class="num text-[26px] font-bold tracking-tight">{{
+          overview.stats24h.totalRequests
+        }}</span>
         <span class="num text-[12px]" style="color: var(--muted)">
           成功率 {{ Math.round(overview.stats24h.successRate * 100) }}%
         </span>
@@ -157,7 +159,9 @@ onMounted(load);
 
       <article class="panel flex flex-col gap-1.5 p-4">
         <span class="text-[12px] font-medium" style="color: var(--muted)">平均响应耗时</span>
-        <span class="num text-[26px] font-bold tracking-tight">{{ overview.stats24h.avgLatencyMs }}ms</span>
+        <span class="num text-[26px] font-bold tracking-tight"
+          >{{ overview.stats24h.avgLatencyMs }}ms</span
+        >
         <span class="num text-[12px]" style="color: var(--muted)">
           缓存命中率 {{ Math.round(overview.stats24h.cacheHitRate * 100) }}%
         </span>
@@ -183,7 +187,10 @@ onMounted(load);
           </button>
         </div>
 
-        <div class="inline-flex flex-wrap gap-1 rounded-lg border p-1 self-start" style="background: var(--surface-subtle)">
+        <div
+          class="inline-flex flex-wrap gap-1 rounded-lg border p-1 self-start"
+          style="background: var(--surface-subtle)"
+        >
           <button
             v-for="tab in tabs"
             :key="tab.id"
@@ -207,7 +214,9 @@ onMounted(load);
         <div class="flex items-start justify-between gap-2">
           <div>
             <h2 class="m-0 text-[15px] font-semibold">渠道健康矩阵</h2>
-            <p class="mt-1 mb-0 text-[12.5px]" style="color: var(--muted)">实时开关、熔断器与凭据状态</p>
+            <p class="mt-1 mb-0 text-[12.5px]" style="color: var(--muted)">
+              实时开关、熔断器与凭据状态
+            </p>
           </div>
           <button type="button" class="btn btn-ghost btn-sm" @click="router.push('/providers')">
             配置渠道 →

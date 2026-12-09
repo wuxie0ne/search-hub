@@ -104,7 +104,9 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
       .where(eq(providers.code, code));
 
     await container.reloadProviders();
-    const updated = await container.db.query.providers.findFirst({ where: eq(providers.code, code) });
+    const updated = await container.db.query.providers.findFirst({
+      where: eq(providers.code, code)
+    });
     return c.json({ provider: updated });
   });
 
@@ -238,7 +240,13 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
     const body = await c.req.json().catch(() => null);
     const parsed = CredentialPatchSchema.safeParse(body);
     if (!parsed.success) {
-      return jsonError(c, 400, "validation_error", "Invalid credential update", parsed.error.issues);
+      return jsonError(
+        c,
+        400,
+        "validation_error",
+        "Invalid credential update",
+        parsed.error.issues
+      );
     }
     const d = parsed.data;
     const encryptedSecret = d.secret

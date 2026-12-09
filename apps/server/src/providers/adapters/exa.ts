@@ -91,7 +91,9 @@ async function searchKeylessExaMcp(
     );
     const textParts = asArray((res as { content?: unknown }).content)
       .map((c) => asRecord(c))
-      .filter((c): c is Record<string, unknown> => Boolean(c && c.type === "text" && typeof c.text === "string"))
+      .filter((c): c is Record<string, unknown> =>
+        Boolean(c && c.type === "text" && typeof c.text === "string")
+      )
       .map((c) => c.text as string);
     const items = parseExaMcpText(textParts.join("\n"));
     return { items: items.slice(0, input.maxResults), rawCount: items.length };
@@ -142,7 +144,10 @@ export class ExaAdapter implements ProviderAdapter {
           numResults: Math.min(input.maxResults, this.metadata.maxResults),
           type: "auto",
           contents: input.includeContent
-            ? { text: { maxCharacters: 2_000 }, highlights: { numSentences: 3, highlightsPerUrl: 1 } }
+            ? {
+                text: { maxCharacters: 2_000 },
+                highlights: { numSentences: 3, highlightsPerUrl: 1 }
+              }
             : { highlights: { numSentences: 3, highlightsPerUrl: 1 } },
           ...(input.intent === "academic" ? { category: "research paper" } : {}),
           ...(startPublishedDate ? { startPublishedDate } : {}),

@@ -92,10 +92,18 @@ onMounted(load);
     </div>
 
     <div class="overflow-x-auto rounded-xl border">
-      <div v-if="loading && logs.length === 0" class="p-8 text-center text-[13px]" style="color: var(--muted)">
+      <div
+        v-if="loading && logs.length === 0"
+        class="p-8 text-center text-[13px]"
+        style="color: var(--muted)"
+      >
         正在加载日志...
       </div>
-      <div v-else-if="filtered.length === 0" class="p-8 text-center text-[13px]" style="color: var(--muted)">
+      <div
+        v-else-if="filtered.length === 0"
+        class="p-8 text-center text-[13px]"
+        style="color: var(--muted)"
+      >
         暂无匹配的请求记录
       </div>
       <table v-else class="data-table">
@@ -113,12 +121,7 @@ onMounted(load);
           </tr>
         </thead>
         <tbody>
-          <tr
-            v-for="row in filtered"
-            :key="row.id"
-            class="cursor-pointer"
-            @click="selected = row"
-          >
+          <tr v-for="row in filtered" :key="row.id" class="cursor-pointer" @click="selected = row">
             <td class="num whitespace-nowrap text-[12.5px]" style="color: var(--muted)">
               {{ new Date(row.createdAt).toLocaleString() }}
             </td>
@@ -153,7 +156,9 @@ onMounted(load);
           <StatusBadge :tone="statusTone(selected.status)" :label="selected.status" />
           <span class="cap-chip">{{ selected.strategy }}</span>
           <span class="cap-chip">{{ selected.intent }}</span>
-          <span class="num text-[12.5px]" style="color: var(--muted)">{{ selected.latencyMs }}ms</span>
+          <span class="num text-[12.5px]" style="color: var(--muted)"
+            >{{ selected.latencyMs }}ms</span
+          >
         </div>
         <div v-if="selected.errorCode" class="text-[12.5px]" style="color: var(--danger)">
           错误码：{{ selected.errorCode }}

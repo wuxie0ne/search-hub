@@ -11,7 +11,12 @@ import {
 } from "../core/normalizer.js";
 import { reciprocalRankFusion } from "../core/ranking.js";
 import { SecretBox } from "../security/crypto.js";
-import { htmlToCleanMarkdown, isBlockedIpAddress, toGithubRawUrl, validatePublicUrl } from "../security/ssrf.js";
+import {
+  htmlToCleanMarkdown,
+  isBlockedIpAddress,
+  toGithubRawUrl,
+  validatePublicUrl
+} from "../security/ssrf.js";
 
 describe("core normalizer & ranking", () => {
   it("normalizes URLs, strips www/trailing slashes/tracking params, and canonicalizes GitHub raw URLs", () => {
@@ -19,13 +24,15 @@ describe("core normalizer & ranking", () => {
       "https://example.com/?a=1&b=2"
     );
     expect(normalizeUrl("https://example.com/")).toBe("https://example.com");
-    expect(normalizeUrl("https://www.Example.com/docs/guide/")).toBe("https://example.com/docs/guide");
+    expect(normalizeUrl("https://www.Example.com/docs/guide/")).toBe(
+      "https://example.com/docs/guide"
+    );
     expect(normalizeUrl("https://github.com/org/repo/raw/refs/heads/main/README.md")).toBe(
       "https://raw.githubusercontent.com/org/repo/main/README.md"
     );
-    expect(normalizeUrl("https://raw.githubusercontent.com/org/repo/refs/heads/main/README.md")).toBe(
-      "https://raw.githubusercontent.com/org/repo/main/README.md"
-    );
+    expect(
+      normalizeUrl("https://raw.githubusercontent.com/org/repo/refs/heads/main/README.md")
+    ).toBe("https://raw.githubusercontent.com/org/repo/main/README.md");
     expect(normalizeUrl("ftp://example.com/file")).toBeNull();
   });
 
@@ -34,18 +41,30 @@ describe("core normalizer & ranking", () => {
     const truncated = truncateSnippet(longText);
     expect(truncated.length).toBeLessThanOrEqual(DEFAULT_SNIPPET_MAX_CHARS + 3);
     expect(truncated.endsWith("...")).toBe(true);
-    expect(normalizeProviderResults("exa", [{ title: "Doc", url: "https://a.dev", snippet: longText }])[0]?.snippet.length).toBeLessThanOrEqual(
-      DEFAULT_SNIPPET_MAX_CHARS + 3
-    );
+    expect(
+      normalizeProviderResults("exa", [
+        { title: "Doc", url: "https://a.dev", snippet: longText }
+      ])[0]?.snippet.length
+    ).toBeLessThanOrEqual(DEFAULT_SNIPPET_MAX_CHARS + 3);
   });
 
   it("deduplicates and merges parallel results with weighted RRF and lossless metadata", () => {
     const listA = normalizeProviderResults("tavily", [
-      { title: "A1", url: "https://a.dev/?utm_medium=web", snippet: "short", publishedAt: "2026-12-01T00:00:00Z" },
+      {
+        title: "A1",
+        url: "https://a.dev/?utm_medium=web",
+        snippet: "short",
+        publishedAt: "2026-12-01T00:00:00Z"
+      },
       { title: "B1", url: "https://b.dev/post", snippet: "from tavily" }
     ]);
     const listB = normalizeProviderResults("exa", [
-      { title: "A2", url: "https://a.dev", snippet: "much longer snippet from exa", content: "full text" },
+      {
+        title: "A2",
+        url: "https://a.dev",
+        snippet: "much longer snippet from exa",
+        content: "full text"
+      },
       { title: "C1", url: "https://c.dev", snippet: "only exa" }
     ]);
 
@@ -66,11 +85,31 @@ describe("core normalizer & ranking", () => {
   it("applies freshness post-calibration and per-domain diversity cap", () => {
     const now = Date.parse("2026-12-02T12:00:00Z");
     const list = normalizeProviderResults("tavily", [
-      { title: "Stale 2023", url: "https://seo.dev/1", snippet: "old", publishedAt: "2023-05-01T00:00:00Z" },
-      { title: "SEO 2", url: "https://seo.dev/2", snippet: "two", publishedAt: "2026-12-01T00:00:00Z" },
-      { title: "SEO 3", url: "https://seo.dev/3", snippet: "three", publishedAt: "2026-12-01T01:00:00Z" },
+      {
+        title: "Stale 2023",
+        url: "https://seo.dev/1",
+        snippet: "old",
+        publishedAt: "2023-05-01T00:00:00Z"
+      },
+      {
+        title: "SEO 2",
+        url: "https://seo.dev/2",
+        snippet: "two",
+        publishedAt: "2026-12-01T00:00:00Z"
+      },
+      {
+        title: "SEO 3",
+        url: "https://seo.dev/3",
+        snippet: "three",
+        publishedAt: "2026-12-01T01:00:00Z"
+      },
       { title: "Undated", url: "https://undated.dev/p", snippet: "nodate" },
-      { title: "Fresh", url: "https://fresh.dev/p", snippet: "new", publishedAt: "2026-12-02T01:00:00Z" }
+      {
+        title: "Fresh",
+        url: "https://fresh.dev/p",
+        snippet: "new",
+        publishedAt: "2026-12-02T01:00:00Z"
+      }
     ]);
 
     const { results } = reciprocalRankFusion([{ items: list, weight: 1 }], {
@@ -136,7 +175,11 @@ describe("core normalizer & ranking", () => {
     );
 
     const items = normalizeProviderResults("tavily", [
-      { title: "mygo-cloudmusic", url: "https://github.com/egoist/mygo-cloudmusic", snippet: "music" },
+      {
+        title: "mygo-cloudmusic",
+        url: "https://github.com/egoist/mygo-cloudmusic",
+        snippet: "music"
+      },
       { title: "mygo", url: "https://github.com/egoist/mygo", snippet: "go native ui" }
     ]);
     const filtered = filterNegativeTerms(items, errAndNeg.negativeTerms);
@@ -218,7 +261,10 @@ describe("security primitives", () => {
         </body>
       </html>
     `;
-    const { title, markdown } = htmlToCleanMarkdown(viteMkdocsHtml, "https://vite.dev/guide/migration");
+    const { title, markdown } = htmlToCleanMarkdown(
+      viteMkdocsHtml,
+      "https://vite.dev/guide/migration"
+    );
     expect(title).toBe("Custom Response");
     expect(markdown).not.toContain("\u200b");
     expect(markdown).not.toContain("data:image/");

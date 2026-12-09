@@ -35,7 +35,8 @@ function resolveCategory(intent: SearchRequest["intent"]): string {
 export const searxngMetadata: ProviderMetadata = {
   id: "searxng",
   name: "SearXNG",
-  description: "Self-hosted or custom SearXNG metasearch JSON API (set baseUrl in provider settings)",
+  description:
+    "Self-hosted or custom SearXNG metasearch JSON API (set baseUrl in provider settings)",
   credentialMode: "optional",
   capabilities: ["web_search", "news_search", "academic_search"],
   supportedFilters: {

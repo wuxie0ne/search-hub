@@ -173,9 +173,12 @@ describe("SearchRouter & CircuitBreaker", () => {
     );
 
     const t0 = performance.now();
-    const res = await router.search(SearchRequestSchema.parse({ query: "hedge", strategy: "auto" }), {
-      requestId: "4"
-    });
+    const res = await router.search(
+      SearchRequestSchema.parse({ query: "hedge", strategy: "auto" }),
+      {
+        requestId: "4"
+      }
+    );
     expect(res.providersUsed).toEqual(["tavily"]);
     expect(performance.now() - t0).toBeLessThan(500);
   });
@@ -232,9 +235,12 @@ describe("SearchRouter & CircuitBreaker", () => {
       { circuit: new CircuitBreaker(), autoMaxProviders: 2 }
     );
 
-    const res = await router.search(SearchRequestSchema.parse({ query: "cascade", strategy: "auto" }), {
-      requestId: "5"
-    });
+    const res = await router.search(
+      SearchRequestSchema.parse({ query: "cascade", strategy: "auto" }),
+      {
+        requestId: "5"
+      }
+    );
     expect(res.providersUsed).toEqual(["duckduckgo"]);
     expect(res.results[0]?.title).toBe("Fallback Hit");
   });
@@ -245,31 +251,43 @@ describe("SearchRouter & CircuitBreaker", () => {
       const now = Date.now();
       const recent = new Date(now).toISOString();
       const stale = new Date(now - 10 * 86_400_000).toISOString();
-      const compatibleRoutes = [tavilyMetadata, exaMetadata, serperMetadata].map((metadata, index) => ({
-        metadata,
-        enabled: true,
-        priority: index + 1,
-        weight: 1,
-        timeoutMs: 1_000,
-        async execute() {
-          const url = `https://example.com/${metadata.id}`;
-          return {
-            output: {
-              items: [
-                { title: metadata.name, url, snippet: "Result", publishedAt: index < 2 ? stale : recent }
-              ],
-              rawCount: 1
-            }
-          };
-        }
-      }));
+      const compatibleRoutes = [tavilyMetadata, exaMetadata, serperMetadata].map(
+        (metadata, index) => ({
+          metadata,
+          enabled: true,
+          priority: index + 1,
+          weight: 1,
+          timeoutMs: 1_000,
+          async execute() {
+            const url = `https://example.com/${metadata.id}`;
+            return {
+              output: {
+                items: [
+                  {
+                    title: metadata.name,
+                    url,
+                    snippet: "Result",
+                    publishedAt: index < 2 ? stale : recent
+                  }
+                ],
+                rawCount: 1
+              }
+            };
+          }
+        })
+      );
       const router = new SearchRouter(compatibleRoutes, {
         circuit: new CircuitBreaker(),
         autoMaxProviders: 2,
         parallelMaxProviders: 2
       });
       const response = await router.search(
-        SearchRequestSchema.parse({ query: "today", strategy, freshness: "day", strictFilters: true }),
+        SearchRequestSchema.parse({
+          query: "today",
+          strategy,
+          freshness: "day",
+          strictFilters: true
+        }),
         { requestId: "strict-freshness-fallback" }
       );
 
@@ -298,9 +316,24 @@ describe("SearchRouter & CircuitBreaker", () => {
             return {
               output: {
                 items: [
-                  { title: "T1", url: "https://t1.dev", snippet: "tavily", publishedAt: "2026-12-01T00:00:00Z" },
-                  { title: "T2", url: "https://t2.dev", snippet: "tavily 2", publishedAt: "2026-12-01T00:00:00Z" },
-                  { title: "T3", url: "https://t3.dev", snippet: "tavily 3", publishedAt: "2026-12-01T00:00:00Z" }
+                  {
+                    title: "T1",
+                    url: "https://t1.dev",
+                    snippet: "tavily",
+                    publishedAt: "2026-12-01T00:00:00Z"
+                  },
+                  {
+                    title: "T2",
+                    url: "https://t2.dev",
+                    snippet: "tavily 2",
+                    publishedAt: "2026-12-01T00:00:00Z"
+                  },
+                  {
+                    title: "T3",
+                    url: "https://t3.dev",
+                    snippet: "tavily 3",
+                    publishedAt: "2026-12-01T00:00:00Z"
+                  }
                 ],
                 rawCount: 3
               }
@@ -319,8 +352,18 @@ describe("SearchRouter & CircuitBreaker", () => {
             return {
               output: {
                 items: [
-                  { title: "E1", url: "https://e1.dev", snippet: "exa", publishedAt: "2026-12-02T00:00:00Z" },
-                  { title: "E2", url: "https://e2.dev", snippet: "exa 2", publishedAt: "2026-12-02T00:00:00Z" }
+                  {
+                    title: "E1",
+                    url: "https://e1.dev",
+                    snippet: "exa",
+                    publishedAt: "2026-12-02T00:00:00Z"
+                  },
+                  {
+                    title: "E2",
+                    url: "https://e2.dev",
+                    snippet: "exa 2",
+                    publishedAt: "2026-12-02T00:00:00Z"
+                  }
                 ],
                 rawCount: 2
               }
@@ -417,7 +460,12 @@ describe("SearchRouter & CircuitBreaker", () => {
           weight: 2,
           timeoutMs: 5_000,
           async execute() {
-            return { output: { items: [{ title: "K", url: "https://k.dev", snippet: "fast" }], rawCount: 1 } };
+            return {
+              output: {
+                items: [{ title: "K", url: "https://k.dev", snippet: "fast" }],
+                rawCount: 1
+              }
+            };
           }
         },
         {
@@ -429,7 +477,12 @@ describe("SearchRouter & CircuitBreaker", () => {
           async execute(_input, opts) {
             await new Promise((r) => setTimeout(r, 1_000));
             if (opts.signal.aborted) throw new Error("aborted");
-            return { output: { items: [{ title: "E", url: "https://e.dev", snippet: "slow" }], rawCount: 1 } };
+            return {
+              output: {
+                items: [{ title: "E", url: "https://e.dev", snippet: "slow" }],
+                rawCount: 1
+              }
+            };
           }
         }
       ],
@@ -464,7 +517,11 @@ describe("SearchRouter & CircuitBreaker", () => {
             return {
               output: {
                 items: [
-                  { title: "Excluded", url: "https://github.com/egoist/mygo-cloudmusic", snippet: "wrong" },
+                  {
+                    title: "Excluded",
+                    url: "https://github.com/egoist/mygo-cloudmusic",
+                    snippet: "wrong"
+                  },
                   { title: "Melodia", url: "https://github.com/rinchao0721/Melodia", snippet: "ok" }
                 ],
                 rawCount: 2
@@ -482,7 +539,13 @@ describe("SearchRouter & CircuitBreaker", () => {
             seenKeenableQuery = input.query;
             return {
               output: {
-                items: [{ title: "Keenable Melodia", url: "https://github.com/rinchao0721/Melodia/tags", snippet: "tags" }],
+                items: [
+                  {
+                    title: "Keenable Melodia",
+                    url: "https://github.com/rinchao0721/Melodia/tags",
+                    snippet: "tags"
+                  }
+                ],
                 rawCount: 1
               }
             };
@@ -524,7 +587,9 @@ describe("SearchRouter & CircuitBreaker", () => {
             }
             return {
               output: {
-                items: [{ title: "Relaxed Hit", url: "https://github.com/Netease/like", snippet: "found" }],
+                items: [
+                  { title: "Relaxed Hit", url: "https://github.com/Netease/like", snippet: "found" }
+                ],
                 rawCount: 1
               }
             };
@@ -611,7 +676,9 @@ describe("SearchRouter & CircuitBreaker", () => {
       { requestId: "reg-1" }
     );
     expect(fallbackCalled).toBe(true);
-    expect(minRes.results.every((r) => r.normalizedUrl.startsWith("https://github.com/"))).toBe(true);
+    expect(minRes.results.every((r) => r.normalizedUrl.startsWith("https://github.com/"))).toBe(
+      true
+    );
     expect(minRes.results[0]?.content).toBeUndefined();
 
     const withContent = await router.search(
@@ -623,7 +690,9 @@ describe("SearchRouter & CircuitBreaker", () => {
       }),
       { requestId: "reg-2" }
     );
-    expect(withContent.results[0]?.content?.length).toBeLessThanOrEqual(DEFAULT_CONTENT_MAX_CHARS + 3);
+    expect(withContent.results[0]?.content?.length).toBeLessThanOrEqual(
+      DEFAULT_CONTENT_MAX_CHARS + 3
+    );
 
     const abortRouter = new SearchRouter(
       [
@@ -777,7 +846,12 @@ describe("SearchRouter & CircuitBreaker", () => {
           }
         },
         {
-          metadata: { ...tavilyMetadata, id: "duckduckgo", name: "DuckDuckGo", credentialMode: "optional" },
+          metadata: {
+            ...tavilyMetadata,
+            id: "duckduckgo",
+            name: "DuckDuckGo",
+            credentialMode: "optional"
+          },
           enabled: true,
           priority: 90,
           weight: 1,
@@ -905,7 +979,11 @@ describe("SearchRouter & CircuitBreaker", () => {
       });
 
       const document = `# Introduction\n\n${"光".repeat(510_000)}\n\n## Part Two\n\nThe target paragraph.`;
-      fetchCache.set(key, { url, kind: "markdown", content: document, fetchedAt: page1.fetchedAt }, 3_600);
+      fetchCache.set(
+        key,
+        { url, kind: "markdown", content: document, fetchedAt: page1.fetchedAt },
+        3_600
+      );
       const outline = await service.fetch(url, 8, undefined, 8, true);
       const partTwo = outline.headings?.[1];
       expect(outline).toMatchObject({
@@ -920,7 +998,10 @@ describe("SearchRouter & CircuitBreaker", () => {
         ]
       });
       const section = await service.fetch(url, 30, undefined, partTwo?.offset);
-      expect(section).toMatchObject({ cacheHit: true, content: "## Part Two\n\nThe target paragr" });
+      expect(section).toMatchObject({
+        cacheHit: true,
+        content: "## Part Two\n\nThe target paragr"
+      });
       expect(section.headings).toBeUndefined();
 
       expect(debug).toHaveBeenNthCalledWith(1, {
@@ -1044,7 +1125,9 @@ describe("SearchRouter & CircuitBreaker", () => {
         calls += 1;
         return {
           output: {
-            items: [{ title: `${label}:${input.query}`, url: `https://k.dev/${calls}`, snippet: "ok" }],
+            items: [
+              { title: `${label}:${input.query}`, url: `https://k.dev/${calls}`, snippet: "ok" }
+            ],
             rawCount: 1
           }
         };

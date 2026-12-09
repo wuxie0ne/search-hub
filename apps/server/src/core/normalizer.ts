@@ -97,7 +97,10 @@ export function filterNegativeTerms(
 }
 
 function hostMatchesDomain(hostname: string, domain: string): boolean {
-  const cleanDomain = domain.trim().toLowerCase().replace(/^www\./, "");
+  const cleanDomain = domain
+    .trim()
+    .toLowerCase()
+    .replace(/^www\./, "");
   if (!cleanDomain) return false;
   return hostname === cleanDomain || hostname.endsWith(`.${cleanDomain}`);
 }
@@ -156,7 +159,10 @@ export function normalizeUrl(raw: string): string | null {
   if (parsed.hostname.startsWith("www.") && parsed.hostname.length > 4) {
     parsed.hostname = parsed.hostname.slice(4);
   }
-  if ((parsed.protocol === "http:" && parsed.port === "80") || (parsed.protocol === "https:" && parsed.port === "443")) {
+  if (
+    (parsed.protocol === "http:" && parsed.port === "80") ||
+    (parsed.protocol === "https:" && parsed.port === "443")
+  ) {
     parsed.port = "";
   }
   if (parsed.hostname === "github.com") {
@@ -191,8 +197,10 @@ export function normalizeUrl(raw: string): string | null {
 
 export function mergeSearchResult(existing: SearchResult, incoming: SearchResult): SearchResult {
   const pickIncomingSnippet = incoming.snippet.length > existing.snippet.length;
-  const existingIsUrlTitle = existing.title === existing.normalizedUrl || existing.title === existing.url;
-  const incomingIsUrlTitle = incoming.title === incoming.normalizedUrl || incoming.title === incoming.url;
+  const existingIsUrlTitle =
+    existing.title === existing.normalizedUrl || existing.title === existing.url;
+  const incomingIsUrlTitle =
+    incoming.title === incoming.normalizedUrl || incoming.title === incoming.url;
   const title =
     !existingIsUrlTitle && (incomingIsUrlTitle || !pickIncomingSnippet)
       ? existing.title

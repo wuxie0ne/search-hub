@@ -21,23 +21,33 @@ SearchHub is a self-hosted AI search gateway and MCP server (`apps/server` + `ap
 
 ```text
 apps/server/src/
-  core/        Domain schemas (camelCase), URL normalizer, RRF ranking
-  security/    AES-256-GCM SecretBox, Argon2id, SHA-256 tokens, SSRF-safe HTTP + Readability/Turndown Markdown
+  core/        Domain schemas (camelCase), URL normalizer, weighted RRF ranking, case extraction, Markdown heading outlines
+  security/    AES-256-GCM SecretBox, Argon2id, SHA-256 tokens, SSRF-safe HTTP, Readability/Turndown Markdown, fetch diagnostics, GitHub discussions
   db/          Drizzle SQLite schema & idempotent DDL (WAL + foreign_keys)
   providers/   base.ts, registry.ts, remote-mcp.ts, adapters/*.ts (1 file per provider)
   keypool/     In-memory concurrency/RPM/quota coordinator + DB status lifecycle
   router/      SearchRouter (auto hedged soft-timeout + fallback cascade, parallel RRF, circuit breaker, TTL cache)
   app/         container.ts, search-service.ts (single boundary for REST/MCP/Playground), rate-limiter.ts, retention.ts
-  mcp/         Official @modelcontextprotocol/sdk server + Streamable HTTP session manager
+  mcp/         server.ts (tools + Server Instructions), http.ts (Streamable HTTP session manager)
   http/        Hono routes split by domain (public, admin-auth, admin-providers, admin-tokens, admin-logs, app)
   __tests__/   Vitest unit & integration tests (:memory: SQLite, mocked fetchers)
 apps/web/src/
-  styles/      tokens.css (Slate + Teal + Element Plus overrides) & layout.css
-  components/  AppIcon.vue, StatusBadge.vue
+  styles/      app.css (Tailwind CSS v4 + Slate/Teal theme tokens)
+  components/  AppIcon.vue, StatusBadge.vue, ui/ (ConfirmDialog, ToastHost, UiDrawer, UiModal, UiSwitch)
+  composables/ useFeedback.ts, useTheme.ts
+  stores/      auth.ts
   views/       LoginView, OverviewView, ProvidersView, SearchView, TokensView, LogsView, SettingsView
-docs/          architecture, operations, provider-status, provider-quality-evaluation (living benchmark & selection guide), benchmark-cases.json (extracted real-session corpus)
+  router.ts, api.ts, App.vue, main.ts
+docs/          current guides (architecture, operations, mcp, provider-development, provider-status, provider-quality-evaluation, security), README.md index, benchmark-cases.json (extracted real-session corpus), archive/ (superseded planning notes)
+openspec/      specs (current behavior) and changes (planned work)
 scripts/       extract-benchmark-cases.ts (harvest multi-search cases from DB/harnesses), test-search-real.ts (local live comparison), env/backup helpers
+integrations/  Agent configuration templates (Codex, Claude Code, Pi, generic)
+deploy/        Deployment manifests and templates
 ```
+
+## Change Planning
+
+`openspec/` is the planning root. Behavior or documentation changes start as a change under `openspec/changes/<name>/` with a proposal and tasks (specs and design when the change calls for them), and are checked with `openspec validate <name> --strict`. Current behavior lives in `openspec/specs/`. Superseded planning documents are kept under `docs/archive/` and must not be treated as current guidance.
 
 ## Implementation Rules & Hard-Won Pitfalls
 

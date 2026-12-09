@@ -28,12 +28,12 @@ export function createAdminLogsAndSettingsRoutes(container: AppContainer): Hono<
     ]);
 
     const total24h = recentLogs.length;
-    const success24h = recentLogs.filter((l) => l.status === "success" || l.status === "partial").length;
+    const success24h = recentLogs.filter(
+      (l) => l.status === "success" || l.status === "partial"
+    ).length;
     const cacheHits24h = recentLogs.filter((l) => l.cacheHit).length;
     const avgLatencyMs =
-      total24h > 0
-        ? Math.round(recentLogs.reduce((sum, l) => sum + l.latencyMs, 0) / total24h)
-        : 0;
+      total24h > 0 ? Math.round(recentLogs.reduce((sum, l) => sum + l.latencyMs, 0) / total24h) : 0;
 
     return c.json({
       publicOrigin: container.config.PUBLIC_ORIGIN,

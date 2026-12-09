@@ -142,7 +142,10 @@ function readDbEvents(dbPath: string, dbBeforeMs?: number): RawSearchEvent[] {
   }
 }
 
-function readOpenCodeDbEvents(dbPath: string, excludeSessions: ReadonlySet<string>): RawSearchEvent[] {
+function readOpenCodeDbEvents(
+  dbPath: string,
+  excludeSessions: ReadonlySet<string>
+): RawSearchEvent[] {
   const abs = resolve(dbPath);
   if (!existsSync(abs)) return [];
   const sqlite = new Database(abs, { readonly: true });
@@ -158,7 +161,13 @@ function readOpenCodeDbEvents(dbPath: string, excludeSessions: ReadonlySet<strin
     const events: RawSearchEvent[] = [];
     for (const r of rows) {
       if (excludeSessions.has(r.session_id)) continue;
-      events.push(...parseOpenCodeToolPart(r.data, anonymizeSessionId(r.session_id, "opencode"), Number(r.time_created)));
+      events.push(
+        ...parseOpenCodeToolPart(
+          r.data,
+          anonymizeSessionId(r.session_id, "opencode"),
+          Number(r.time_created)
+        )
+      );
     }
     return events;
   } finally {
@@ -216,7 +225,8 @@ function main(): void {
     for (const f of files) {
       if (opts.excludeSessions.some((id) => f.includes(id))) continue;
       const text = readFileSync(f, "utf8");
-      const rawSessionId = f.split("/").slice(-4, -3)[0] || f.split("/").slice(-3, -1).join("/") || f;
+      const rawSessionId =
+        f.split("/").slice(-4, -3)[0] || f.split("/").slice(-3, -1).join("/") || f;
       const anonSessionId = anonymizeSessionId(rawSessionId, "transcript");
       const parsed = parseTranscriptJsonl(text, anonSessionId);
       events.push(...parsed);
@@ -236,7 +246,9 @@ function main(): void {
     const absOut = resolve(opts.outPath);
     if (opts.merge && existsSync(absOut)) {
       try {
-        const prev = JSON.parse(readFileSync(absOut, "utf8")) as { cases?: ExtractedBenchmarkCase[] };
+        const prev = JSON.parse(readFileSync(absOut, "utf8")) as {
+          cases?: ExtractedBenchmarkCase[];
+        };
         if (Array.isArray(prev.cases)) {
           cases = mergeCases(prev.cases, cases, opts.maxCases);
         }
@@ -261,9 +273,13 @@ function main(): void {
       ) + "\n",
       "utf8"
     );
-    console.log(`Extracted ${cases.length} multi-search case(s) from ${events.length} total search events -> ${opts.outPath}`);
+    console.log(
+      `Extracted ${cases.length} multi-search case(s) from ${events.length} total search events -> ${opts.outPath}`
+    );
   } else {
-    console.log(`Extracted ${cases.length} multi-search case(s) from ${events.length} total search events`);
+    console.log(
+      `Extracted ${cases.length} multi-search case(s) from ${events.length} total search events`
+    );
   }
 
   if (opts.markdown) {

@@ -12,11 +12,27 @@ interface BenchmarkQueryItem {
 }
 
 const DEFAULT_QUERIES: readonly BenchmarkQueryItem[] = [
-  { label: "Node24报错排查", query: "Node.js 24 net.connect lookup options all true Invalid IP address", intent: "general" },
-  { label: "Vue类型问题", query: "vue-tsc v-model reactive Property value does not exist", intent: "general" },
-  { label: "MCP协议集成", query: "Hono StreamableHTTPServerTransport Node.js MCP server", intent: "general" },
+  {
+    label: "Node24报错排查",
+    query: "Node.js 24 net.connect lookup options all true Invalid IP address",
+    intent: "general"
+  },
+  {
+    label: "Vue类型问题",
+    query: "vue-tsc v-model reactive Property value does not exist",
+    intent: "general"
+  },
+  {
+    label: "MCP协议集成",
+    query: "Hono StreamableHTTPServerTransport Node.js MCP server",
+    intent: "general"
+  },
   { label: "时效技术动态", query: "Vite 8 rolldownOptions codeSplitting", intent: "news" },
-  { label: "学术/架构原理", query: "Reciprocal Rank Fusion RRF information retrieval", intent: "academic" },
+  {
+    label: "学术/架构原理",
+    query: "Reciprocal Rank Fusion RRF information retrieval",
+    intent: "academic"
+  },
   { label: "中文混合检索", query: "AI 搜索网关 Tavily Exa 延迟 对比", intent: "general" }
 ];
 
@@ -101,7 +117,10 @@ async function main() {
           domainCounts.push(uniqueDomains(res.results));
         } catch (err) {
           failures += 1;
-          console.error(`[${mode.name}] "${item.label}" 失败:`, err instanceof Error ? err.message : err);
+          console.error(
+            `[${mode.name}] "${item.label}" 失败:`,
+            err instanceof Error ? err.message : err
+          );
         }
       }
 

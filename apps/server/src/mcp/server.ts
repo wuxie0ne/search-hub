@@ -211,7 +211,12 @@ export function createMcpServer(
       const { verbose, maxSnippetChars, ...searchParams } = params;
       const req = SearchRequestSchema.parse(searchParams);
       try {
-        const out = await searchService.search(req, String(authExtra.requestId), authExtra.signal, access);
+        const out = await searchService.search(
+          req,
+          String(authExtra.requestId),
+          authExtra.signal,
+          access
+        );
         return jsonResult(formatMcpSearchResponse(out, verbose, maxSnippetChars));
       } catch (error) {
         return errorResult(formatRouterError(error, req.query));

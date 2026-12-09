@@ -70,7 +70,8 @@ export class ParallelAdapter implements ProviderAdapter {
         args: { objective: input.query, search_queries: [input.query] },
         signal: context.signal
       });
-      const raw = structured?.results ?? (text ? (JSON.parse(text) as Record<string, unknown>)?.results : []);
+      const raw =
+        structured?.results ?? (text ? (JSON.parse(text) as Record<string, unknown>)?.results : []);
       const items = mapRows(asArray(raw));
       return { items: items.slice(0, input.maxResults), rawCount: items.length };
     }

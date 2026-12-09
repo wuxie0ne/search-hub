@@ -47,9 +47,10 @@ export class SerperAdapter implements ProviderAdapter {
     assertSupportedFilters(this.metadata, input);
     const apiKey = requireCredential(context, this.metadata.name);
     const base = resolveEndpoint(context.endpoint, this.metadata.defaultEndpoint);
-    const url = input.intent === "news" && base.endsWith("/search")
-      ? base.replace(/\/search$/, "/news")
-      : base;
+    const url =
+      input.intent === "news" && base.endsWith("/search")
+        ? base.replace(/\/search$/, "/news")
+        : base;
 
     const query = [
       input.query,
@@ -78,7 +79,7 @@ export class SerperAdapter implements ProviderAdapter {
       this.#fetcher
     );
 
-    const rawRows = input.intent === "news" ? payload.news ?? payload.organic : payload.organic;
+    const rawRows = input.intent === "news" ? (payload.news ?? payload.organic) : payload.organic;
     if (!Array.isArray(rawRows)) {
       throw new ProviderError({
         code: "bad_response",

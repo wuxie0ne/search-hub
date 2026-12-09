@@ -159,7 +159,10 @@ async function runSearch() {
             <option value="year">1 年内</option>
           </select>
 
-          <label class="inline-flex cursor-pointer items-center gap-1.5 text-[12px] px-2" style="color: var(--ink-secondary)">
+          <label
+            class="inline-flex cursor-pointer items-center gap-1.5 text-[12px] px-2"
+            style="color: var(--ink-secondary)"
+          >
             <input v-model="strictFilters" type="checkbox" class="accent-[var(--accent)]" />
             严格过滤 (strictFilters)
           </label>
@@ -183,7 +186,9 @@ async function runSearch() {
             type="button"
             class="cursor-pointer rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition-colors"
             :style="{
-              backgroundColor: selectedProviders.includes(p) ? 'var(--accent-soft)' : 'var(--surface-subtle)',
+              backgroundColor: selectedProviders.includes(p)
+                ? 'var(--accent-soft)'
+                : 'var(--surface-subtle)',
               borderColor: selectedProviders.includes(p) ? 'var(--accent)' : 'var(--border)',
               color: selectedProviders.includes(p) ? 'var(--accent)' : 'var(--ink-secondary)'
             }"
@@ -193,9 +198,23 @@ async function runSearch() {
           </button>
         </div>
         <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_1fr_110px]">
-          <input v-model="includeDomainsText" class="field field-sm" placeholder="仅包含域名（逗号分隔）" />
-          <input v-model="excludeDomainsText" class="field field-sm" placeholder="排除域名（逗号分隔）" />
-          <input v-model.number="maxResults" type="number" min="1" max="50" class="field field-sm num" />
+          <input
+            v-model="includeDomainsText"
+            class="field field-sm"
+            placeholder="仅包含域名（逗号分隔）"
+          />
+          <input
+            v-model="excludeDomainsText"
+            class="field field-sm"
+            placeholder="排除域名（逗号分隔）"
+          />
+          <input
+            v-model.number="maxResults"
+            type="number"
+            min="1"
+            max="50"
+            class="field field-sm num"
+          />
         </div>
       </div>
     </form>
@@ -255,7 +274,11 @@ async function runSearch() {
             {{ item.title }}
           </a>
           <div class="mono truncate text-[11.5px]" style="color: var(--accent)">{{ item.url }}</div>
-          <p v-if="item.snippet" class="m-0 text-[13px] leading-relaxed" style="color: var(--ink-secondary)">
+          <p
+            v-if="item.snippet"
+            class="m-0 text-[13px] leading-relaxed"
+            style="color: var(--ink-secondary)"
+          >
             {{ item.snippet }}
           </p>
         </article>
@@ -291,13 +314,18 @@ async function runSearch() {
                 {{ att.status }} · {{ att.latencyMs }}ms · {{ att.resultCount }}条
               </span>
             </div>
-            <div class="h-1.5 w-full overflow-hidden rounded-full" style="background: var(--surface-subtle)">
+            <div
+              class="h-1.5 w-full overflow-hidden rounded-full"
+              style="background: var(--surface-subtle)"
+            >
               <div
                 class="h-full rounded-full transition-all"
                 :style="{
                   width: `${Math.max(8, Math.round((att.latencyMs / maxAttemptLatency) * 100))}%`,
                   backgroundColor:
-                    att.status === 'success' || att.status === 'empty' ? 'var(--accent)' : 'var(--danger)'
+                    att.status === 'success' || att.status === 'empty'
+                      ? 'var(--accent)'
+                      : 'var(--danger)'
                 }"
               ></div>
             </div>

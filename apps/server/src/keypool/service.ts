@@ -48,9 +48,7 @@ export class KeyPoolService {
       providerCode: r.providerCode,
       alias: r.alias,
       status:
-        r.status === "cooldown" && r.cooldownUntil && r.cooldownUntil <= now
-          ? "active"
-          : r.status,
+        r.status === "cooldown" && r.cooldownUntil && r.cooldownUntil <= now ? "active" : r.status,
       weight: r.weight,
       rpmLimit: r.rpmLimit,
       maxConcurrency: r.maxConcurrency,
@@ -65,7 +63,10 @@ export class KeyPoolService {
     const row = rows.find((r) => r.id === lease.credentialId)!;
     let secret: string;
     try {
-      secret = this.#secretBox.decrypt(row.encryptedSecret, credentialAad(row.providerCode, row.id));
+      secret = this.#secretBox.decrypt(
+        row.encryptedSecret,
+        credentialAad(row.providerCode, row.id)
+      );
     } catch (error) {
       this.coordinator.release(lease.leaseId);
       throw error;
@@ -114,7 +115,10 @@ export class KeyPoolService {
       const ms = failure?.retryAfterMs ?? COOLDOWN_429_MS;
       statusUpdate = { status: "cooldown", cooldownUntil: new Date(now.getTime() + ms) };
     } else if (code === "forbidden") {
-      statusUpdate = { status: "cooldown", cooldownUntil: new Date(now.getTime() + COOLDOWN_403_MS) };
+      statusUpdate = {
+        status: "cooldown",
+        cooldownUntil: new Date(now.getTime() + COOLDOWN_403_MS)
+      };
     }
 
     await this.#db

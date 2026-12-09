@@ -196,8 +196,10 @@ describe("HTTP API integration", () => {
       });
       const compactData = compactRes.structuredContent as Record<string, unknown>;
       expect(compactData.attempts).toBeUndefined();
-      expect((compactData.results as Array<Record<string, unknown>>)).toHaveLength(5);
-      expect((compactData.results as Array<Record<string, unknown>>)[0]?.normalizedUrl).toBeUndefined();
+      expect(compactData.results as Array<Record<string, unknown>>).toHaveLength(5);
+      expect(
+        (compactData.results as Array<Record<string, unknown>>)[0]?.normalizedUrl
+      ).toBeUndefined();
       expect((compactData.results as Array<Record<string, unknown>>)[0]?.content).toBeUndefined();
       expect(recordedRequests[0]?.maxResults).toBe(5);
 
@@ -205,10 +207,17 @@ describe("HTTP API integration", () => {
         name: "search_web",
         arguments: { query: "compact content test", includeContent: true }
       });
-      const compactWithContentData = compactWithContentRes.structuredContent as Record<string, unknown>;
+      const compactWithContentData = compactWithContentRes.structuredContent as Record<
+        string,
+        unknown
+      >;
       expect(compactWithContentData.attempts).toBeUndefined();
-      expect((compactWithContentData.results as Array<Record<string, unknown>>)[0]?.normalizedUrl).toBeUndefined();
-      expect((compactWithContentData.results as Array<Record<string, unknown>>)[0]?.content).toBe("Body 1");
+      expect(
+        (compactWithContentData.results as Array<Record<string, unknown>>)[0]?.normalizedUrl
+      ).toBeUndefined();
+      expect((compactWithContentData.results as Array<Record<string, unknown>>)[0]?.content).toBe(
+        "Body 1"
+      );
 
       const verboseRes = await mcpClient.callTool({
         name: "search_web",
@@ -216,7 +225,7 @@ describe("HTTP API integration", () => {
       });
       const verboseData = verboseRes.structuredContent as Record<string, unknown>;
       expect(Array.isArray(verboseData.attempts)).toBe(true);
-      expect((verboseData.results as Array<Record<string, unknown>>)).toHaveLength(3);
+      expect(verboseData.results as Array<Record<string, unknown>>).toHaveLength(3);
       expect((verboseData.results as Array<Record<string, unknown>>)[0]?.content).toBe("Body 1");
 
       const manyRes = await mcpClient.callTool({
@@ -300,9 +309,8 @@ describe("HTTP API integration", () => {
 
     try {
       const started = await new Promise<{ server: ServerType; port: number }>((resolve) => {
-        const s = serve(
-          { fetch: app.fetch, hostname: "127.0.0.1", port: 0 },
-          (info) => resolve({ server: s, port: info.port })
+        const s = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 }, (info) =>
+          resolve({ server: s, port: info.port })
         );
       });
       server = started.server;
@@ -588,8 +596,9 @@ describe("HTTP API integration", () => {
       expect(manyPages[0]).toMatchObject({ errorCode: "ssrf_blocked", hint: expect.any(String) });
 
       const url = "https://example.com/article";
-      const mockFetch = vi.spyOn(container.searchService, "fetch").mockImplementation(
-        async (target, maxCharacters, _signal, offset = 0, headingsOnly) => ({
+      const mockFetch = vi
+        .spyOn(container.searchService, "fetch")
+        .mockImplementation(async (target, maxCharacters, _signal, offset = 0, headingsOnly) => ({
           url: target,
           content: headingsOnly ? "" : "x".repeat(maxCharacters),
           kind: "html",
@@ -600,8 +609,7 @@ describe("HTTP API integration", () => {
           fetchedAt: new Date().toISOString(),
           cacheHit: true,
           ...(headingsOnly ? { headings: [{ level: 2, text: "Later", offset: 510_000 }] } : {})
-        })
-      );
+        }));
       try {
         const outline = await mcpClient.callTool({
           name: "fetch_url",
@@ -664,7 +672,9 @@ describe("HTTP API integration", () => {
       });
       expect(capRes.status).toBe(200);
       const capJson = (await capRes.json()) as {
-        providers: Array<Record<string, unknown> & { id: string; supportedFilters: Record<string, boolean> }>;
+        providers: Array<
+          Record<string, unknown> & { id: string; supportedFilters: Record<string, boolean> }
+        >;
         supportedFilters: Record<string, boolean>;
         languages: string[];
         regions: string[];
@@ -782,9 +792,8 @@ describe("HTTP API integration", () => {
           name: "search_web",
           arguments: { query: "default-cap" }
         });
-        const webItems = (
-          defaultWeb.structuredContent as { results: Array<{ snippet: string }> }
-        ).results;
+        const webItems = (defaultWeb.structuredContent as { results: Array<{ snippet: string }> })
+          .results;
         expect(webItems[0]?.snippet.length).toBeLessThanOrEqual(703);
 
         const totalBudgetMany = await budgetClient.callTool({
@@ -822,9 +831,8 @@ describe("HTTP API integration", () => {
         })
       });
       expect(quotaTokRes.status).toBe(201);
-      const quotaToken = (
-        (await quotaTokRes.json()) as { token: { plaintextToken: string } }
-      ).token.plaintextToken;
+      const quotaToken = ((await quotaTokRes.json()) as { token: { plaintextToken: string } }).token
+        .plaintextToken;
 
       for (let i = 0; i < 4; i++) {
         const cRes = await app.request("/api/v1/capabilities", {

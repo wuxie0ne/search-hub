@@ -33,7 +33,8 @@ const hints: Record<FetchErrorCode, string> = {
     "Use a smaller document, a specific chapter URL, or a text/API version. Pagination limits output only.",
   too_many_redirects: "Find the canonical URL and fetch it directly.",
   network_error: "Try again once or fetch an alternative public source.",
-  rate_limited: "Wait until the GitHub rate limit resets or search for an alternative public source.",
+  rate_limited:
+    "Wait until the GitHub rate limit resets or search for an alternative public source.",
   unsupported_content_type: "Fetch an HTML, Markdown, or plain-text version of this resource.",
   invalid_content_encoding:
     "Find another text version of this resource or try again if the server error is temporary."

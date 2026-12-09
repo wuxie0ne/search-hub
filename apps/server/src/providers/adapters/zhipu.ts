@@ -67,7 +67,11 @@ export class ZhipuAdapter implements ProviderAdapter {
       },
       this.#fetcher
     );
-    if (payload.error || (payload.code !== undefined && ![0, 200, "0", "200"].includes(payload.code as string | number))) {
+    if (
+      payload.error ||
+      (payload.code !== undefined &&
+        ![0, 200, "0", "200"].includes(payload.code as string | number))
+    ) {
       throw new ProviderError({
         code: "bad_response",
         message: "Zhipu returned error response",

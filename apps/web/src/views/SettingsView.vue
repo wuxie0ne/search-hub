@@ -57,14 +57,26 @@ onMounted(load);
         <label class="mb-1.5 block text-[12.5px] font-medium" style="color: var(--ink-secondary)">
           Auto 策略最大使用渠道数 (1–5)
         </label>
-        <input v-model.number="form.autoMaxProviders" type="number" min="1" max="5" class="field num max-w-[200px]" />
+        <input
+          v-model.number="form.autoMaxProviders"
+          type="number"
+          min="1"
+          max="5"
+          class="field num max-w-[200px]"
+        />
       </div>
 
       <div>
         <label class="mb-1.5 block text-[12.5px] font-medium" style="color: var(--ink-secondary)">
           Parallel 策略最大并发渠道数 (1–5)
         </label>
-        <input v-model.number="form.parallelMaxProviders" type="number" min="1" max="5" class="field num max-w-[200px]" />
+        <input
+          v-model.number="form.parallelMaxProviders"
+          type="number"
+          min="1"
+          max="5"
+          class="field num max-w-[200px]"
+        />
       </div>
 
       <div>

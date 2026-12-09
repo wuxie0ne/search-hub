@@ -4,7 +4,7 @@ SearchHub is a self-hosted AI search gateway and MCP server. It exposes one unif
 
 ## Current implementation
 
-- **Pragmatic TypeScript monolith** on Node.js 24 (`apps/server` + `apps/web`), with `mise` pinning Node.js (`24.22.3`) and `pnpm` (`12.18.0`).
+- **Pragmatic TypeScript monolith** on Node.js 24 (`apps/server` + `apps/web`), with `mise` pinning Node.js (`24.22.3`) and `pnpm` (`12.28.0`).
 - **Hono REST + Admin API and official `@modelcontextprotocol/sdk` server** supporting Streamable HTTP (`/mcp`, Bearer authentication + session isolation) and `stdio` transport.
 - **Six MCP tools** with context-aware response budgets and paginated page reading:
   - `search_web` (defaults: `maxResults: 5`, `maxSnippetChars: 700`)

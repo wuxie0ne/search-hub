@@ -10,11 +10,7 @@ async function main() {
   const config = loadConfig();
   const logger = createLogger(config.LOG_LEVEL, "stdout");
   const container = await createContainer(config, logger);
-  const stopRetention = startRetentionJob(
-    container.db,
-    config.SEARCH_LOG_RETENTION_DAYS,
-    logger
-  );
+  const stopRetention = startRetentionJob(container.db, config.SEARCH_LOG_RETENTION_DAYS, logger);
   const { app, mcpManager } = createApp(container);
 
   const server = serve(

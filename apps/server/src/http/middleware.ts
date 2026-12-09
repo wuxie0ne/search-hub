@@ -59,8 +59,7 @@ export async function authenticateApiToken(
 }
 
 export type TokenLimitResult =
-  | { allowed: true }
-  | { allowed: false; code: string; message: string; retryAfterSec?: number };
+  { allowed: true } | { allowed: false; code: string; message: string; retryAfterSec?: number };
 
 export function enforceTokenLimits(
   container: AppContainer,
@@ -163,10 +162,7 @@ export function requireTokenScope(
       return c.json({ error: { code: "unauthorized", message: "Invalid or expired token" } }, 401);
     }
     if (!principal.scopes.includes(scope)) {
-      return c.json(
-        { error: { code: "forbidden", message: `Token lacks ${scope} scope` } },
-        403
-      );
+      return c.json({ error: { code: "forbidden", message: `Token lacks ${scope} scope` } }, 403);
     }
     const limitCheck = options?.skipQuota
       ? enforceLightweightRateLimit(container, principal)
@@ -203,6 +199,15 @@ export function requireAdmin(container: AppContainer): MiddlewareHandler<AppEnv>
   };
 }
 
-export function jsonError(c: Context, status: number, code: string, message: string, details?: unknown) {
-  return c.json({ error: { code, message, ...(details !== undefined ? { details } : {}) } }, status as any);
+export function jsonError(
+  c: Context,
+  status: number,
+  code: string,
+  message: string,
+  details?: unknown
+) {
+  return c.json(
+    { error: { code, message, ...(details !== undefined ? { details } : {}) } },
+    status as any
+  );
 }

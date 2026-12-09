@@ -35,7 +35,11 @@ function rootHost(urlStr: string): string {
   }
 }
 
-function freshnessMultiplier(publishedAt: string | undefined, windowMs: number, now: number): number {
+function freshnessMultiplier(
+  publishedAt: string | undefined,
+  windowMs: number,
+  now: number
+): number {
   if (!publishedAt) return 0.75;
   const ts = Date.parse(publishedAt);
   if (!Number.isFinite(ts)) return 0.75;

@@ -32,7 +32,11 @@ export type JsonFetcher = (input: {
   body?: string;
   timeoutMs: number;
   signal: AbortSignal;
-}) => Promise<{ status: number; headers: Record<string, string | string[] | undefined>; text: string }>;
+}) => Promise<{
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  text: string;
+}>;
 
 const defaultFetcher: JsonFetcher = async (input) => {
   const res = await requestPublicHttp(input);
@@ -43,7 +47,10 @@ const defaultFetcher: JsonFetcher = async (input) => {
   };
 };
 
-export function parseRetryAfter(value: string | string[] | undefined, now = Date.now()): number | undefined {
+export function parseRetryAfter(
+  value: string | string[] | undefined,
+  now = Date.now()
+): number | undefined {
   const raw = Array.isArray(value) ? value[0] : value;
   if (!raw) return undefined;
   const seconds = Number(raw);
@@ -55,24 +62,66 @@ export function parseRetryAfter(value: string | string[] | undefined, now = Date
 export function classifyHttpStatus(status: number, retryAfterMs?: number): ProviderFailure {
   const base = { httpStatus: status, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) };
   if (status === 401) {
-    return { ...base, code: "invalid_credential", message: "Provider rejected credential", retryable: false, affectsCredential: true };
+    return {
+      ...base,
+      code: "invalid_credential",
+      message: "Provider rejected credential",
+      retryable: false,
+      affectsCredential: true
+    };
   }
   if (status === 402) {
-    return { ...base, code: "quota_exhausted", message: "Provider quota exhausted", retryable: false, affectsCredential: true };
+    return {
+      ...base,
+      code: "quota_exhausted",
+      message: "Provider quota exhausted",
+      retryable: false,
+      affectsCredential: true
+    };
   }
   if (status === 403) {
-    return { ...base, code: "forbidden", message: "Provider denied access", retryable: false, affectsCredential: true };
+    return {
+      ...base,
+      code: "forbidden",
+      message: "Provider denied access",
+      retryable: false,
+      affectsCredential: true
+    };
   }
   if (status === 408) {
-    return { ...base, code: "timeout", message: "Provider request timed out", retryable: true, affectsCredential: false };
+    return {
+      ...base,
+      code: "timeout",
+      message: "Provider request timed out",
+      retryable: true,
+      affectsCredential: false
+    };
   }
   if (status === 429) {
-    return { ...base, code: "rate_limited", message: "Provider rate limit reached", retryable: true, affectsCredential: true };
+    return {
+      ...base,
+      code: "rate_limited",
+      message: "Provider rate limit reached",
+      retryable: true,
+      affectsCredential: true
+    };
   }
   if (status >= 500) {
-    return { ...base, code: "upstream_unavailable", message: `Provider HTTP ${status}`, retryable: true, affectsCredential: false };
+    return {
+      ...base,
+      code: "upstream_unavailable",
+      message: `Provider HTTP ${status}`,
+      retryable: true,
+      affectsCredential: false
+    };
   }
-  return { ...base, code: "bad_response", message: `Provider HTTP ${status}`, retryable: false, affectsCredential: false };
+  return {
+    ...base,
+    code: "bad_response",
+    message: `Provider HTTP ${status}`,
+    retryable: false,
+    affectsCredential: false
+  };
 }
 
 export function assertSupportedFilters(metadata: ProviderMetadata, input: SearchRequest): void {
@@ -80,8 +129,10 @@ export function assertSupportedFilters(metadata: ProviderMetadata, input: Search
   if (input.language && !metadata.supportedFilters.language) missing.push("language");
   if (input.region && !metadata.supportedFilters.region) missing.push("region");
   if (input.freshness && !metadata.supportedFilters.freshness) missing.push("freshness");
-  if (input.includeDomains.length && !metadata.supportedFilters.includeDomains) missing.push("includeDomains");
-  if (input.excludeDomains.length && !metadata.supportedFilters.excludeDomains) missing.push("excludeDomains");
+  if (input.includeDomains.length && !metadata.supportedFilters.includeDomains)
+    missing.push("includeDomains");
+  if (input.excludeDomains.length && !metadata.supportedFilters.excludeDomains)
+    missing.push("excludeDomains");
   if (missing.length > 0) {
     throw new ProviderError({
       code: "unsupported_filters",
@@ -142,7 +193,8 @@ export async function requestJson(
     });
   } catch (error) {
     if (error instanceof ProviderError) throw error;
-    const isAbort = error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+    const isAbort =
+      error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
     throw new ProviderError({
       code: isAbort ? "timeout" : "network_error",
       message: error instanceof Error ? error.message : "Network request failed",
@@ -152,7 +204,9 @@ export async function requestJson(
   }
 
   if (res.status < 200 || res.status >= 300) {
-    throw new ProviderError(classifyHttpStatus(res.status, parseRetryAfter(res.headers["retry-after"])));
+    throw new ProviderError(
+      classifyHttpStatus(res.status, parseRetryAfter(res.headers["retry-after"]))
+    );
   }
 
   let parsed: unknown;
@@ -178,7 +232,9 @@ export async function requestJson(
 }
 
 export function asRecord(val: unknown): Record<string, unknown> | null {
-  return val && typeof val === "object" && !Array.isArray(val) ? (val as Record<string, unknown>) : null;
+  return val && typeof val === "object" && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : null;
 }
 
 export function asArray(val: unknown): unknown[] {

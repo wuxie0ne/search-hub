@@ -97,12 +97,7 @@ async function logout() {
           >
             <AppIcon :name="theme === 'dark' ? 'sun' : 'moon'" :size="15" />
           </button>
-          <button
-            type="button"
-            class="btn btn-ghost btn-sm p-1.5"
-            title="退出登录"
-            @click="logout"
-          >
+          <button type="button" class="btn btn-ghost btn-sm p-1.5" title="退出登录" @click="logout">
             <AppIcon name="logout" :size="15" />
           </button>
         </div>

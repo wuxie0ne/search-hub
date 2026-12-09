@@ -22,6 +22,7 @@ jobs:
           install: true
           cache: true
       - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
       - run: pnpm -r typecheck
       - run: pnpm test:unit
       - run: pnpm --filter @searchhub/web build

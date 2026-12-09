@@ -94,8 +94,10 @@ function supportsIntent(meta: ProviderMetadata, input: SearchRequest, strict: bo
 function missingHardFilters(meta: ProviderMetadata, input: SearchRequest): string[] {
   const missing: string[] = [];
   if (input.freshness && !meta.supportedFilters.freshness) missing.push("freshness");
-  if (input.includeDomains.length && !meta.supportedFilters.includeDomains) missing.push("includeDomains");
-  if (input.excludeDomains.length && !meta.supportedFilters.excludeDomains) missing.push("excludeDomains");
+  if (input.includeDomains.length && !meta.supportedFilters.includeDomains)
+    missing.push("includeDomains");
+  if (input.excludeDomains.length && !meta.supportedFilters.excludeDomains)
+    missing.push("excludeDomains");
   return missing;
 }
 
@@ -120,10 +122,14 @@ function adaptInputForRoute(
         ...adapted,
         query: inlineOps.cleanedQuery,
         ...(canInclude
-          ? { includeDomains: [...new Set([...adapted.includeDomains, ...inlineOps.includeDomains])] }
+          ? {
+              includeDomains: [...new Set([...adapted.includeDomains, ...inlineOps.includeDomains])]
+            }
           : {}),
         ...(canExclude
-          ? { excludeDomains: [...new Set([...adapted.excludeDomains, ...inlineOps.excludeDomains])] }
+          ? {
+              excludeDomains: [...new Set([...adapted.excludeDomains, ...inlineOps.excludeDomains])]
+            }
           : {})
       };
     }
@@ -243,7 +249,9 @@ export class SearchRouter {
       relaxedFilters
     } = this.#selectRoutes(input, options.allowedProviders);
     const timeoutSignal = AbortSignal.timeout(this.#searchTimeoutMs);
-    const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, timeoutSignal])
+      : timeoutSignal;
 
     const attempts: AttemptRecord[] = [];
     const weightedLists: WeightedResultList[] = [];
@@ -286,13 +294,14 @@ export class SearchRouter {
         const routeOps =
           overrideInput === input ? inlineOps : parseInlineQueryOperators(overrideInput.query);
         const routeInput = adaptInputForRoute(overrideInput, route.metadata, routeOps);
-        const { output, credentialId, ignoredFilters: routeIgnored } = await route.execute(
-          routeInput,
-          {
-            requestId: options.requestId,
-            signal: execSignal
-          }
-        );
+        const {
+          output,
+          credentialId,
+          ignoredFilters: routeIgnored
+        } = await route.execute(routeInput, {
+          requestId: options.requestId,
+          signal: execSignal
+        });
         const normalized = filterByDomains(
           filterNegativeTerms(
             normalizeProviderResults(route.metadata.id, output.items, {
@@ -329,7 +338,8 @@ export class SearchRouter {
         const failure = error instanceof ProviderError ? error.failure : undefined;
         const isTimeout =
           failure?.code === "timeout" ||
-          (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"));
+          (error instanceof Error &&
+            (error.name === "TimeoutError" || error.name === "AbortError"));
         this.#recordRouteFailure(route, failure, isTimeout);
         attempts.push({
           provider: route.metadata.id,
@@ -387,13 +397,14 @@ export class SearchRouter {
             AbortSignal.timeout(route.timeoutMs)
           ]);
           const routeInput = adaptInputForRoute(input, route.metadata, inlineOps);
-          const { output, credentialId, ignoredFilters: routeIgnored } = await route.execute(
-            routeInput,
-            {
-              requestId: options.requestId,
-              signal: execSignal
-            }
-          );
+          const {
+            output,
+            credentialId,
+            ignoredFilters: routeIgnored
+          } = await route.execute(routeInput, {
+            requestId: options.requestId,
+            signal: execSignal
+          });
           const normalized = filterByDomains(
             filterNegativeTerms(
               normalizeProviderResults(route.metadata.id, output.items, {
@@ -434,7 +445,8 @@ export class SearchRouter {
           const failure = error instanceof ProviderError ? error.failure : undefined;
           const isTimeout =
             failure?.code === "timeout" ||
-            (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"));
+            (error instanceof Error &&
+              (error.name === "TimeoutError" || error.name === "AbortError"));
           this.#recordRouteFailure(route, failure, isTimeout);
           attempts.push({
             provider: route.metadata.id,
@@ -497,7 +509,9 @@ export class SearchRouter {
 
     const isAllFailed = () =>
       attempts.length > 0 &&
-      attempts.every((a) => a.status === "failure" || a.status === "timeout" || a.status === "skipped");
+      attempts.every(
+        (a) => a.status === "failure" || a.status === "timeout" || a.status === "skipped"
+      );
 
     let allFailed = isAllFailed();
 
@@ -537,8 +551,7 @@ export class SearchRouter {
           !relaxedFilters.includes("intent:news") &&
           fallbackWithoutFreshness.some(
             (r) =>
-              providersUsed.includes(r.metadata.id) &&
-              !supportsIntent(r.metadata, input, false)
+              providersUsed.includes(r.metadata.id) && !supportsIntent(r.metadata, input, false)
           )
         ) {
           relaxedFilters.push("intent:news");
@@ -640,13 +653,22 @@ export class SearchRouter {
       pool = pool.filter((r) => requested.has(r.metadata.id));
     }
     if (pool.length === 0) {
-      throw new RouterError("no_enabled_providers", "No enabled providers match this request", 400, {
-        hint: "No enabled providers matched. Check get_provider_status or enable providers."
-      });
+      throw new RouterError(
+        "no_enabled_providers",
+        "No enabled providers match this request",
+        400,
+        {
+          hint: "No enabled providers matched. Check get_provider_status or enable providers."
+        }
+      );
     }
 
     if (input.strategy === "single" && input.providers.length !== 1) {
-      throw new RouterError("invalid_strategy", "strategy=single requires exactly one provider", 400);
+      throw new RouterError(
+        "invalid_strategy",
+        "strategy=single requires exactly one provider",
+        400
+      );
     }
 
     const strict = input.strategy === "single" || input.strictFilters;

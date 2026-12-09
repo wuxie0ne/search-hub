@@ -2,7 +2,13 @@ import { load } from "cheerio";
 import type { ProviderMetadata, ProviderResultItem, SearchRequest } from "../../core/types.js";
 import { ProviderError } from "../../core/types.js";
 import { requestPublicHttp } from "../../security/ssrf.js";
-import { assertSupportedFilters, resolveEndpoint, type ProviderAdapter, type ProviderContext, type ProviderSearchOutput } from "../base.js";
+import {
+  assertSupportedFilters,
+  resolveEndpoint,
+  type ProviderAdapter,
+  type ProviderContext,
+  type ProviderSearchOutput
+} from "../base.js";
 
 const FRESHNESS = { day: "d", week: "w", month: "m", year: "y" } as const;
 const REGION_KL: Record<string, string> = {

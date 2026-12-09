@@ -53,12 +53,7 @@ export interface SearchHistoryAnalysis {
 }
 
 export type CaseCategory =
-  | "error_debug"
-  | "api_docs"
-  | "chinese_dev"
-  | "realtime"
-  | "architecture"
-  | "general_dev";
+  "error_debug" | "api_docs" | "chinese_dev" | "realtime" | "architecture" | "general_dev";
 
 export interface ExtractedBenchmarkCase {
   readonly id: string;
@@ -86,9 +81,40 @@ export interface ExtractOptions {
 }
 
 const STOP_WORDS = new Set([
-  "the", "how", "to", "for", "and", "with", "in", "of", "on", "is", "vs",
-  "use", "using", "what", "why", "best", "practices", "guide", "example", "examples",
-  "的", "了", "在", "和", "与", "怎么", "如何", "什么", "为什么", "解决", "问题", "方法", "实践", "指南"
+  "the",
+  "how",
+  "to",
+  "for",
+  "and",
+  "with",
+  "in",
+  "of",
+  "on",
+  "is",
+  "vs",
+  "use",
+  "using",
+  "what",
+  "why",
+  "best",
+  "practices",
+  "guide",
+  "example",
+  "examples",
+  "的",
+  "了",
+  "在",
+  "和",
+  "与",
+  "怎么",
+  "如何",
+  "什么",
+  "为什么",
+  "解决",
+  "问题",
+  "方法",
+  "实践",
+  "指南"
 ]);
 
 const SEARCH_TOOL_NAME_RE = /search_web|search_many|web_search|websearch/i;
@@ -242,15 +268,12 @@ export function parseOpenCodeToolPart(
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return [];
   const rec = obj as Record<string, unknown>;
   const toolName =
-    typeof rec.tool === "string"
-      ? rec.tool
-      : typeof rec.name === "string"
-        ? rec.name
-        : undefined;
+    typeof rec.tool === "string" ? rec.tool : typeof rec.name === "string" ? rec.name : undefined;
   if (!toolName || !SEARCH_TOOL_NAME_RE.test(toolName)) return [];
-  const state = rec.state && typeof rec.state === "object" && !Array.isArray(rec.state)
-    ? (rec.state as Record<string, unknown>)
-    : undefined;
+  const state =
+    rec.state && typeof rec.state === "object" && !Array.isArray(rec.state)
+      ? (rec.state as Record<string, unknown>)
+      : undefined;
   const rawArgs = state?.input ?? rec.input ?? rec.args ?? rec.arguments;
   if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) return [];
   const events: RawSearchEvent[] = [];
@@ -315,7 +338,12 @@ function walkTranscriptNode(
 
   // Shape 3: Codex / OpenAI function_call wrapper { function: { name, arguments } }
   if (obj.function && typeof obj.function === "object" && !Array.isArray(obj.function)) {
-    walkTranscriptNode(obj.function, out, { timestampMs: nodeTs, sessionId: meta.sessionId }, depth + 1);
+    walkTranscriptNode(
+      obj.function,
+      out,
+      { timestampMs: nodeTs, sessionId: meta.sessionId },
+      depth + 1
+    );
   }
 
   // Shape 1b: Direct top-level search event { query, timestamp }
@@ -351,7 +379,11 @@ export function parseTranscriptJsonl(jsonlText: string, sessionId: string): RawS
 }
 
 function inferCategory(query: string, events: readonly RawSearchEvent[]): CaseCategory {
-  if (/\b(?:error|exception|typeerror|sqlite_busy|oomkilled|exit code|err_[a-z0-9_]+|cannot find|failed)\b|报错|排查|异常/i.test(query)) {
+  if (
+    /\b(?:error|exception|typeerror|sqlite_busy|oomkilled|exit code|err_[a-z0-9_]+|cannot find|failed)\b|报错|排查|异常/i.test(
+      query
+    )
+  ) {
     return "error_debug";
   }
   if (
@@ -370,8 +402,14 @@ function inferCategory(query: string, events: readonly RawSearchEvent[]): CaseCa
   return "general_dev";
 }
 
-function inferIntent(events: readonly RawSearchEvent[], query: string): "general" | "news" | "academic" {
-  if (events.some((e) => e.intent === "academic") || /\b(?:arxiv|paper|doi|retrieval|fusion)\b/i.test(query)) {
+function inferIntent(
+  events: readonly RawSearchEvent[],
+  query: string
+): "general" | "news" | "academic" {
+  if (
+    events.some((e) => e.intent === "academic") ||
+    /\b(?:arxiv|paper|doi|retrieval|fusion)\b/i.test(query)
+  ) {
     return "academic";
   }
   if (events.some((e) => e.intent === "news")) return "news";
@@ -579,13 +617,18 @@ const PATTERN_DEFS: Array<{
   {
     id: "github_repo_ecosystem",
     name: "GitHub 仓库 / 开源生态与源码定位",
-    match: (q) => /\bgithub\b|site:github\.com|[a-z0-9_.-]+\/[a-z0-9_.-]+|\bstars\b|\bchangelog\b|\brelease\b/i.test(q)
+    match: (q) =>
+      /\bgithub\b|site:github\.com|[a-z0-9_.-]+\/[a-z0-9_.-]+|\bstars\b|\bchangelog\b|\brelease\b/i.test(
+        q
+      )
   },
   {
     id: "exact_symbol_and_error",
     name: "精确符号 / 引号短语 / 错误码排查",
     match: (q) =>
-      /"[^"]+"|\sOR\s|\b(?:err_[a-z0-9_]+|typeerror|sqlite_busy|oomkilled)\b|(?:^|\s)-\d+\b|\/api\/[a-z0-9_/-]+|\b[a-z]+_[a-z0-9_]+\b/i.test(q)
+      /"[^"]+"|\sOR\s|\b(?:err_[a-z0-9_]+|typeerror|sqlite_busy|oomkilled)\b|(?:^|\s)-\d+\b|\/api\/[a-z0-9_/-]+|\b[a-z]+_[a-z0-9_]+\b/i.test(
+        q
+      )
   },
   {
     id: "chinese_mixed_tech",
@@ -601,7 +644,9 @@ const PATTERN_DEFS: Array<{
     id: "framework_api_docs",
     name: "框架 / 基础设施官方文档与最佳实践",
     match: (q) =>
-      /\b(?:docs|documentation|guide|hook|orm|sql|postgres|nginx|docker|kubernetes|react|next\.js|fastapi|redis|mongodb|git|oauth|jwt|cors)\b/i.test(q)
+      /\b(?:docs|documentation|guide|hook|orm|sql|postgres|nginx|docker|kubernetes|react|next\.js|fastapi|redis|mongodb|git|oauth|jwt|cors)\b/i.test(
+        q
+      )
   }
 ];
 
@@ -610,9 +655,7 @@ export function analyzeSearchHistory(
   events: readonly RawSearchEvent[],
   options: ExtractOptions = {}
 ): SearchHistoryAnalysis {
-  const redactedQueries = events
-    .map((e) => redactSensitiveText(e.query))
-    .filter(Boolean);
+  const redactedQueries = events.map((e) => redactSensitiveText(e.query)).filter(Boolean);
   const uniqueSet = new Set(redactedQueries.map((q) => q.toLowerCase().replace(/\s+/g, " ")));
   const totalEvents = redactedQueries.length;
 
@@ -639,7 +682,14 @@ export function analyzeSearchHistory(
     const matched = redactedQueries.filter(def.match);
     const uniqueSamples: string[] = [];
     const seen = new Set<string>();
-    const traits = { inlineSite: 0, quotes: 0, booleanOr: 0, negativeExclude: 0, yearTag: 0, cjk: 0 };
+    const traits = {
+      inlineSite: 0,
+      quotes: 0,
+      booleanOr: 0,
+      negativeExclude: 0,
+      yearTag: 0,
+      cjk: 0
+    };
     for (const q of matched) {
       const t = queryTraits(q);
       if (t.inlineSite) traits.inlineSite += 1;
@@ -687,7 +737,8 @@ export function analyzeSearchHistory(
 /** Format both Bucket 1 (common patterns) and Bucket 2 (complex multi-search cases) as Markdown. */
 export function formatAnalysisAsMarkdown(analysis: SearchHistoryAnalysis): string {
   const s = analysis.querySyntaxStats;
-  const pct = (n: number) => (s.totalEvents > 0 ? `${Math.round((n / s.totalEvents) * 100)}%` : "0%");
+  const pct = (n: number) =>
+    s.totalEvents > 0 ? `${Math.round((n / s.totalEvents) * 100)}%` : "0%";
   const lines = [
     `### 查询语法特征统计（共 ${s.totalEvents} 条有效检索，去重 ${s.uniqueQueries} 条，均长 ${s.avgLength} 字符）`,
     "",
@@ -699,7 +750,10 @@ export function formatAnalysisAsMarkdown(analysis: SearchHistoryAnalysis): strin
     "| :--- | :---: | :--- |"
   ];
   for (const p of analysis.commonPatterns) {
-    const sampleStr = p.samples.slice(0, 2).map((x) => `\`${x.replace(/\|/g, "\\|")}\``).join("；");
+    const sampleStr = p.samples
+      .slice(0, 2)
+      .map((x) => `\`${x.replace(/\|/g, "\\|")}\``)
+      .join("；");
     lines.push(`| ${p.name} | ${p.count} (${p.percentage}%) | ${sampleStr || "-"} |`);
   }
   lines.push(

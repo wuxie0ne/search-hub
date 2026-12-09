@@ -22,7 +22,9 @@ export async function callRemoteMcpTool(options: {
     const structured = asRecord((res as { structuredContent?: unknown }).structuredContent);
     const text = asArray((res as { content?: unknown }).content)
       .map((c) => asRecord(c))
-      .filter((c): c is Record<string, unknown> => Boolean(c && c.type === "text" && typeof c.text === "string"))
+      .filter((c): c is Record<string, unknown> =>
+        Boolean(c && c.type === "text" && typeof c.text === "string")
+      )
       .map((c) => c.text as string)
       .join("\n");
     return { structured, text };

@@ -5,3 +5,4 @@ data/**
 logs/**
 backups/**
 *.lock
+pnpm-lock.yaml

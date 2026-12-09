@@ -40,7 +40,9 @@ export class McpHttpManager {
   }
 
   async handle(
-    req: IncomingMessage & { auth?: { token: string; clientId: string; scopes: string[]; extra: Record<string, unknown> } },
+    req: IncomingMessage & {
+      auth?: { token: string; clientId: string; scopes: string[]; extra: Record<string, unknown> };
+    },
     res: ServerResponse,
     principal: TokenPrincipal,
     parsedBody: unknown
@@ -64,7 +66,11 @@ export class McpHttpManager {
       if (entry.tokenId !== principal.id) {
         res.statusCode = 403;
         res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: { code: "forbidden", message: "MCP session belongs to another token" } }));
+        res.end(
+          JSON.stringify({
+            error: { code: "forbidden", message: "MCP session belongs to another token" }
+          })
+        );
         return;
       }
       entry.lastActivityAt = Date.now();
@@ -78,7 +84,10 @@ export class McpHttpManager {
         res.setHeader("Content-Type", "application/json");
         res.end(
           JSON.stringify({
-            error: { code: "mcp_session_limit", message: "Too many active MCP sessions; retry later" }
+            error: {
+              code: "mcp_session_limit",
+              message: "Too many active MCP sessions; retry later"
+            }
           })
         );
         return;

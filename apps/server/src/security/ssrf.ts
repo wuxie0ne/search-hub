@@ -77,7 +77,9 @@ export function isBlockedIpAddress(address: string): boolean {
       [4, 0xf0000000n], // 240.0.0.0/4
       [8, 0x00000000n] // 0.0.0.0/8
     ];
-    return blocked.some(([prefix, net]) => val >> BigInt(32 - prefix) === net >> BigInt(32 - prefix));
+    return blocked.some(
+      ([prefix, net]) => val >> BigInt(32 - prefix) === net >> BigInt(32 - prefix)
+    );
   }
   if (version === 6) {
     const val = ipv6ToBigInt(address);
@@ -89,11 +91,13 @@ export function isBlockedIpAddress(address: string): boolean {
       [10, 0xfe80n << 112n], // fe80::/10
       [8, 0xff00n << 112n] // ff00::/8
     ];
-    if (blocked.some(([prefix, net]) => val >> BigInt(128 - prefix) === net >> BigInt(128 - prefix))) {
+    if (
+      blocked.some(([prefix, net]) => val >> BigInt(128 - prefix) === net >> BigInt(128 - prefix))
+    ) {
       return true;
     }
     const v4MappedPrefix = 0xffffn << 32n;
-    if ((val >> 32n) === 0xffffn || (val & ~0xffffffffn) === v4MappedPrefix) {
+    if (val >> 32n === 0xffffn || (val & ~0xffffffffn) === v4MappedPrefix) {
       const v4 = `${(val >> 24n) & 0xffn}.${(val >> 16n) & 0xffn}.${(val >> 8n) & 0xffn}.${val & 0xffn}`;
       return isBlockedIpAddress(v4);
     }
@@ -171,8 +175,13 @@ function classifyHttpError(
   }
   const errObj = error as { code?: string; name?: string; message?: string } | undefined;
   const code = errObj?.code ?? "";
-  const msg = errObj?.message ?? (error instanceof Error ? error.message : "Network request failed");
-  if (errObj?.name === "TimeoutError" || code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT") {
+  const msg =
+    errObj?.message ?? (error instanceof Error ? error.message : "Network request failed");
+  if (
+    errObj?.name === "TimeoutError" ||
+    code === "ETIMEDOUT" ||
+    code === "UND_ERR_CONNECT_TIMEOUT"
+  ) {
     return new FetchError("timeout", `Request timed out after ${timeoutMs}ms`);
   }
   if (errObj?.name === "AbortError") {
@@ -223,7 +232,10 @@ export async function requestPublicHttp(options: {
       const lookup: LookupFunction = (_host, opts, cb) => {
         if (opts && typeof opts === "object" && opts.all) {
           (
-            cb as unknown as (err: null, addresses: Array<{ address: string; family: number }>) => void
+            cb as unknown as (
+              err: null,
+              addresses: Array<{ address: string; family: number }>
+            ) => void
           )(null, [{ address: resolved.address, family: resolved.family }]);
           return;
         }
@@ -427,9 +439,7 @@ export function htmlToCleanMarkdown(
   const $ = load(contentHtml);
   if (!extractedTitle) {
     extractedTitle =
-      $("title").first().text().trim() ||
-      $("h1").first().text().trim() ||
-      rawTitleFallback;
+      $("title").first().text().trim() || $("h1").first().text().trim() || rawTitleFallback;
   }
   const publishedAt =
     extractedPublishedAt ||

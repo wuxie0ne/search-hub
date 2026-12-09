@@ -1,4 +1,9 @@
-import type { Freshness, ProviderMetadata, ProviderResultItem, SearchRequest } from "../../core/types.js";
+import type {
+  Freshness,
+  ProviderMetadata,
+  ProviderResultItem,
+  SearchRequest
+} from "../../core/types.js";
 import {
   asArray,
   asRecord,

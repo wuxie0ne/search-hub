@@ -15,7 +15,11 @@ import { TavilyAdapter } from "../providers/adapters/tavily.js";
 import { ZhipuAdapter } from "../providers/adapters/zhipu.js";
 import type { JsonFetcher } from "../providers/base.js";
 
-function mockFetcher(status: number, body: unknown, headers: Record<string, string> = {}): JsonFetcher {
+function mockFetcher(
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {}
+): JsonFetcher {
   return async () => ({
     status,
     headers,
@@ -52,7 +56,10 @@ describe("provider adapters", () => {
         results: [{ title: "Paper", url: "https://arxiv.org/abs/1", highlights: ["Key point"] }]
       })
     );
-    const res = await adapter.search(SearchRequestSchema.parse({ query: "attention", intent: "academic" }), ctx);
+    const res = await adapter.search(
+      SearchRequestSchema.parse({ query: "attention", intent: "academic" }),
+      ctx
+    );
     expect(res.items[0]?.snippet).toBe("Key point");
   });
 
@@ -100,7 +107,10 @@ describe("provider adapters", () => {
     const anonCtx = { timeoutMs: 5_000, signal: new AbortController().signal, requestId: "req-2" };
 
     const anyRes = await new AnySearchAdapter(
-      mockFetcher(200, { code: 0, data: { results: [{ title: "A", url: "https://a.dev", snippet: "ok" }] } })
+      mockFetcher(200, {
+        code: 0,
+        data: { results: [{ title: "A", url: "https://a.dev", snippet: "ok" }] }
+      })
     ).search(SearchRequestSchema.parse({ query: "q" }), anonCtx);
     expect(anyRes.items[0]?.url).toBe("https://a.dev");
 
@@ -115,7 +125,9 @@ describe("provider adapters", () => {
     expect(parallelRes.items[0]?.snippet).toBe("hi");
 
     const braveRes = await new BraveAdapter(
-      mockFetcher(200, { web: { results: [{ title: "Br", url: "https://br.dev", description: "d" }] } })
+      mockFetcher(200, {
+        web: { results: [{ title: "Br", url: "https://br.dev", description: "d" }] }
+      })
     ).search(SearchRequestSchema.parse({ query: "q" }), ctx);
     expect(braveRes.items[0]?.title).toBe("Br");
 
@@ -138,7 +150,11 @@ describe("provider adapters", () => {
       }),
       ctx
     );
-    expect(linkupRes.items[0]).toMatchObject({ title: "Lk", url: "https://lk.dev", snippet: "grounded" });
+    expect(linkupRes.items[0]).toMatchObject({
+      title: "Lk",
+      url: "https://lk.dev",
+      snippet: "grounded"
+    });
     expect(linkupBody?.outputType).toBe("searchResults");
     expect(linkupBody?.fromDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(linkupBody?.toDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
@@ -186,7 +202,9 @@ describe("provider adapters", () => {
     expect(parsedSearxUrl.searchParams.get("categories")).toBe("news");
     expect(parsedSearxUrl.searchParams.get("language")).toBe("zh");
     expect(parsedSearxUrl.searchParams.get("time_range")).toBe("month");
-    expect(parsedSearxUrl.searchParams.get("q")).toBe("release (site:a.dev OR site:b.dev) -site:c.dev");
+    expect(parsedSearxUrl.searchParams.get("q")).toBe(
+      "release (site:a.dev OR site:b.dev) -site:c.dev"
+    );
 
     const metasoRes = await new MetasoAdapter(
       mockFetcher(200, { webpages: [{ title: "Mt", url: "https://mt.dev", snippet: "s" }] })
@@ -220,7 +238,9 @@ describe("provider adapters", () => {
         status: 200,
         headers: {},
         text: JSON.stringify({
-          results: [{ title: "T", url: "https://t.dev", content: "snip", raw_content: "x".repeat(5_000) }]
+          results: [
+            { title: "T", url: "https://t.dev", content: "snip", raw_content: "x".repeat(5_000) }
+          ]
         })
       };
     });
@@ -237,7 +257,9 @@ describe("provider adapters", () => {
       return {
         status: 200,
         headers: {},
-        text: JSON.stringify({ results: [{ title: "E", url: "https://e.dev", highlights: ["hi"] }] })
+        text: JSON.stringify({
+          results: [{ title: "E", url: "https://e.dev", highlights: ["hi"] }]
+        })
       };
     });
     await exaAdapter.search(SearchRequestSchema.parse({ query: "q", includeContent: false }), ctx);
@@ -249,7 +271,10 @@ describe("provider adapters", () => {
       return { status: 200, text: "" };
     });
     await ddgAdapter.search(
-      SearchRequestSchema.parse({ query: "mcp", includeDomains: ["github.com", "modelcontextprotocol.io"] }),
+      SearchRequestSchema.parse({
+        query: "mcp",
+        includeDomains: ["github.com", "modelcontextprotocol.io"]
+      }),
       ctx
     );
     expect(new URL(ddgUrls[0]!).searchParams.get("q")).toBe(

@@ -258,7 +258,11 @@ onMounted(loadProviders);
         <div class="flex min-w-0 flex-col gap-1.5">
           <div class="flex flex-wrap items-center gap-2">
             <strong class="text-[14.5px] font-semibold">{{ p.name }}</strong>
-            <StatusBadge v-if="p.credentialMode === 'optional'" tone="info" label="支持免 Key 匿名" />
+            <StatusBadge
+              v-if="p.credentialMode === 'optional'"
+              tone="info"
+              label="支持免 Key 匿名"
+            />
             <StatusBadge
               :tone="p.circuitState === 'closed' ? 'ok' : 'danger'"
               :label="p.circuitState === 'closed' ? '正常' : '熔断'"
@@ -280,7 +284,9 @@ onMounted(loadProviders);
               <div class="text-[11px]" style="color: var(--muted)">可直接启用</div>
             </template>
             <template v-else>
-              <div class="font-semibold">{{ p.activeCredentialCount }} / {{ p.credentialCount }}</div>
+              <div class="font-semibold">
+                {{ p.activeCredentialCount }} / {{ p.credentialCount }}
+              </div>
               <div class="text-[11px]" style="color: var(--muted)">可用 Key</div>
             </template>
           </div>
@@ -322,13 +328,25 @@ onMounted(loadProviders);
           <label class="mb-1.5 block text-[12px] font-medium" style="color: var(--ink-secondary)">
             优先级（越小越前）
           </label>
-          <input v-model.number="providerForm.priority" type="number" min="0" max="10000" class="field num" />
+          <input
+            v-model.number="providerForm.priority"
+            type="number"
+            min="0"
+            max="10000"
+            class="field num"
+          />
         </div>
         <div>
           <label class="mb-1.5 block text-[12px] font-medium" style="color: var(--ink-secondary)">
             RRF 权重
           </label>
-          <input v-model.number="providerForm.weight" type="number" min="1" max="1000" class="field num" />
+          <input
+            v-model.number="providerForm.weight"
+            type="number"
+            min="1"
+            max="1000"
+            class="field num"
+          />
         </div>
         <div>
           <label class="mb-1.5 block text-[12px] font-medium" style="color: var(--ink-secondary)">
@@ -366,18 +384,15 @@ onMounted(loadProviders);
       >
         <div class="font-semibold">该渠道支持免 Key 匿名搜索</div>
         <div style="color: var(--ink-secondary)">
-          不添加 API Key 也可直接启用并匿名调用；配置 Key 后优先使用您的 Key，耗尽或限流时自动回退匿名模式。
+          不添加 API Key 也可直接启用并匿名调用；配置 Key 后优先使用您的
+          Key，耗尽或限流时自动回退匿名模式。
         </div>
       </div>
 
       <form class="panel flex flex-col gap-3 p-4" @submit.prevent="addCredential">
         <div class="flex items-center justify-between">
           <strong class="text-[13.5px]">添加 API Key</strong>
-          <button
-            type="button"
-            class="btn btn-ghost btn-sm"
-            @click="showAdvanced = !showAdvanced"
-          >
+          <button type="button" class="btn btn-ghost btn-sm" @click="showAdvanced = !showAdvanced">
             {{ showAdvanced ? "收起高级参数" : "高级参数（权重/并发/RPM）" }}
           </button>
         </div>
@@ -406,15 +421,33 @@ onMounted(loadProviders);
         <div v-if="showAdvanced" class="grid grid-cols-3 gap-2">
           <div>
             <label class="mb-1 block text-[11px]" style="color: var(--muted)">权重</label>
-            <input v-model.number="keyForm.weight" type="number" min="1" max="100" class="field field-sm num" />
+            <input
+              v-model.number="keyForm.weight"
+              type="number"
+              min="1"
+              max="100"
+              class="field field-sm num"
+            />
           </div>
           <div>
             <label class="mb-1 block text-[11px]" style="color: var(--muted)">最大并发</label>
-            <input v-model.number="keyForm.maxConcurrency" type="number" min="1" max="100" class="field field-sm num" />
+            <input
+              v-model.number="keyForm.maxConcurrency"
+              type="number"
+              min="1"
+              max="100"
+              class="field field-sm num"
+            />
           </div>
           <div>
             <label class="mb-1 block text-[11px]" style="color: var(--muted)">RPM 限制</label>
-            <input v-model.number="keyForm.rpmLimit" type="number" min="1" class="field field-sm num" placeholder="不限" />
+            <input
+              v-model.number="keyForm.rpmLimit"
+              type="number"
+              min="1"
+              class="field field-sm num"
+              placeholder="不限"
+            />
           </div>
         </div>
       </form>
@@ -423,7 +456,11 @@ onMounted(loadProviders);
         <div v-if="credLoading" class="p-6 text-center text-[13px]" style="color: var(--muted)">
           正在加载凭据...
         </div>
-        <div v-else-if="credentials.length === 0" class="p-6 text-center text-[13px]" style="color: var(--muted)">
+        <div
+          v-else-if="credentials.length === 0"
+          class="p-6 text-center text-[13px]"
+          style="color: var(--muted)"
+        >
           暂无已配置的 API Key
         </div>
         <table v-else class="data-table">
@@ -443,7 +480,11 @@ onMounted(loadProviders);
                 <StatusBadge :tone="statusTone(row.status)" :label="row.status" />
               </td>
               <td class="num">{{ row.totalRequests }} / {{ row.totalFailures }}</td>
-              <td class="max-w-[140px] truncate text-[12px]" style="color: var(--muted)" :title="row.lastError ?? ''">
+              <td
+                class="max-w-[140px] truncate text-[12px]"
+                style="color: var(--muted)"
+                :title="row.lastError ?? ''"
+              >
                 {{ row.lastError || "-" }}
               </td>
               <td style="text-align: right">
@@ -459,7 +500,11 @@ onMounted(loadProviders);
                   <button type="button" class="btn btn-sm" @click="toggleCredentialStatus(row)">
                     {{ row.status === "active" ? "停用" : "启用" }}
                   </button>
-                  <button type="button" class="btn btn-danger-ghost btn-sm" @click="deleteCredential(row)">
+                  <button
+                    type="button"
+                    class="btn btn-danger-ghost btn-sm"
+                    @click="deleteCredential(row)"
+                  >
                     删除
                   </button>
                 </div>

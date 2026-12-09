@@ -145,9 +145,7 @@
       "hadFailureOrEmpty": false,
       "score": 17.5,
       "reason": "同一问题改写搜索 5 次（共 5 次）",
-      "sourceSessions": [
-        "token:08c667ec"
-      ],
+      "sourceSessions": ["token:08c667ec"],
       "sampleTimestamp": "2026-12-02T04:28:34.895Z"
     },
     {
@@ -168,9 +166,7 @@
       "hadFailureOrEmpty": false,
       "score": 17.5,
       "reason": "同一问题改写搜索 5 次（共 5 次）",
-      "sourceSessions": [
-        "transcript:b9867b96"
-      ],
+      "sourceSessions": ["transcript:b9867b96"],
       "sampleTimestamp": "2026-11-29T13:14:28.000Z"
     },
     {
@@ -179,17 +175,13 @@
       "canonicalQuery": "PostgreSQL 慢查询优化 EXPLAIN ANALYZE 索引",
       "intent": "general",
       "category": "chinese_dev",
-      "reformulations": [
-        "PostgreSQL 慢查询优化 EXPLAIN ANALYZE 索引"
-      ],
+      "reformulations": ["PostgreSQL 慢查询优化 EXPLAIN ANALYZE 索引"],
       "totalSearches": 3,
       "uniqueReformulations": 1,
       "hadFailureOrEmpty": true,
       "score": 7.5,
       "reason": "同查询重试 3 次（含 1 次失败/空结果）",
-      "sourceSessions": [
-        "token:08c667ec"
-      ],
+      "sourceSessions": ["token:08c667ec"],
       "sampleTimestamp": "2026-12-02T04:37:51.383Z"
     },
     {
@@ -207,9 +199,7 @@
       "hadFailureOrEmpty": false,
       "score": 7,
       "reason": "同一问题改写搜索 2 次（共 2 次）",
-      "sourceSessions": [
-        "token:08c667ec"
-      ],
+      "sourceSessions": ["token:08c667ec"],
       "sampleTimestamp": "2026-12-02T04:26:34.593Z"
     },
     {
@@ -227,9 +217,7 @@
       "hadFailureOrEmpty": false,
       "score": 7,
       "reason": "同一问题改写搜索 2 次（共 2 次）",
-      "sourceSessions": [
-        "opencode:bd492fea"
-      ],
+      "sourceSessions": ["opencode:bd492fea"],
       "sampleTimestamp": "2026-11-27T18:46:26.774Z"
     },
     {
@@ -247,9 +235,7 @@
       "hadFailureOrEmpty": false,
       "score": 7,
       "reason": "同一问题改写搜索 2 次（共 2 次）",
-      "sourceSessions": [
-        "opencode:d22f4c38"
-      ],
+      "sourceSessions": ["opencode:d22f4c38"],
       "sampleTimestamp": "2026-11-29T12:33:24.155Z"
     },
     {
@@ -267,9 +253,7 @@
       "hadFailureOrEmpty": false,
       "score": 7,
       "reason": "同一问题改写搜索 2 次（共 2 次）",
-      "sourceSessions": [
-        "transcript:3650c1a6"
-      ],
+      "sourceSessions": ["transcript:3650c1a6"],
       "sampleTimestamp": "2026-12-01T04:26:44.000Z"
     },
     {
@@ -287,9 +271,7 @@
       "hadFailureOrEmpty": false,
       "score": 7,
       "reason": "同一问题改写搜索 2 次（共 2 次）",
-      "sourceSessions": [
-        "transcript:3650c1a6"
-      ],
+      "sourceSessions": ["transcript:3650c1a6"],
       "sampleTimestamp": "2026-12-01T04:27:25.000Z"
     },
     {
@@ -307,9 +289,7 @@
       "hadFailureOrEmpty": false,
       "score": 7,
       "reason": "同一问题改写搜索 2 次（共 2 次）",
-      "sourceSessions": [
-        "transcript:b9867b96"
-      ],
+      "sourceSessions": ["transcript:b9867b96"],
       "sampleTimestamp": "2026-11-29T13:32:26.000Z"
     }
   ]

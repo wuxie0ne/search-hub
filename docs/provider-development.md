@@ -22,7 +22,7 @@ Each provider has one adapter class and one catalog identity. Adding a provider 
 
 ## Credential boundaries
 
-Provider identities that use different sites or product plans remain distinct. In particular, Moonshot and Moonshot CN, Zhipu Standard and Coding Plan, and Z.ai Standard and Coding Plan cannot share credentials. A credential failure must not trigger anonymous retry after an authenticated attempt.
+Provider identities that use different sites or product plans remain distinct. A regional endpoint or a coding-plan credential cannot share identity with the standard adapter, and introducing a separate adapter is required when a vendor exposes incompatible plans or hosts. A credential failure must not trigger anonymous retry after an authenticated attempt.
 
 Custom endpoints are complete endpoint URLs. SearchHub does not append an implicit path. They must use HTTP or HTTPS on a default port, contain no userinfo/query/fragment, resolve exclusively to public addresses, and are requested through the DNS-pinned provider transport.
 

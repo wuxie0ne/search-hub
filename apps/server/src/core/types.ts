@@ -67,7 +67,9 @@ export const FetchRequestSchema = z
     headingsOnly: z
       .boolean()
       .default(false)
-      .describe("Return only the Markdown headings and their offsets. Pagination parameters are ignored in this mode.")
+      .describe(
+        "Return only the Markdown headings and their offsets. Pagination parameters are ignored in this mode."
+      )
   })
   .strict();
 

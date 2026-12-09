@@ -189,7 +189,9 @@ describe("case extractor", () => {
     });
     const agEvents = parseTranscriptJsonl(agLine, "ag-sess");
     expect(agEvents).toHaveLength(1);
-    expect(agEvents[0]?.query).toBe('"login/qrcode/unikey" "type" 1 3 NeteaseCloudMusicApiEnhanced');
+    expect(agEvents[0]?.query).toBe(
+      '"login/qrcode/unikey" "type" 1 3 NeteaseCloudMusicApiEnhanced'
+    );
 
     const ocData = JSON.stringify({
       tool: "websearch",

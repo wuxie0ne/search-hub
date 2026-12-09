@@ -132,7 +132,8 @@ onMounted(load);
       <div>
         <h2 class="m-0 text-[15.5px] font-semibold">Agent API Token</h2>
         <p class="mt-1 mb-0 text-[12.5px]" style="color: var(--muted)">
-          用于 REST API 与 MCP Bearer 鉴权。数据库使用 SHA-256 哈希校验并通过 AES-256-GCM 加密保存，支持随时再次复制。
+          用于 REST API 与 MCP Bearer 鉴权。数据库使用 SHA-256 哈希校验并通过 AES-256-GCM
+          加密保存，支持随时再次复制。
         </p>
       </div>
       <button type="button" class="btn btn-primary btn-sm" @click="createDialog = true">
@@ -145,7 +146,11 @@ onMounted(load);
       <div v-if="loading" class="p-8 text-center text-[13px]" style="color: var(--muted)">
         正在加载 Token...
       </div>
-      <div v-else-if="tokens.length === 0" class="p-8 text-center text-[13px]" style="color: var(--muted)">
+      <div
+        v-else-if="tokens.length === 0"
+        class="p-8 text-center text-[13px]"
+        style="color: var(--muted)"
+      >
         暂无 API Token，点击右上角「新建 Token」创建一个。
       </div>
       <table v-else class="data-table">
@@ -229,7 +234,9 @@ onMounted(load);
             type="button"
             class="cursor-pointer rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors"
             :style="{
-              backgroundColor: form.scopes.includes(s) ? 'var(--accent-soft)' : 'var(--surface-subtle)',
+              backgroundColor: form.scopes.includes(s)
+                ? 'var(--accent-soft)'
+                : 'var(--surface-subtle)',
               borderColor: form.scopes.includes(s) ? 'var(--accent)' : 'var(--border)',
               color: form.scopes.includes(s) ? 'var(--accent)' : 'var(--ink-secondary)'
             }"
