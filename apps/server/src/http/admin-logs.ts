@@ -88,16 +88,16 @@ export function createAdminLogsAndSettingsRoutes(container: AppContainer): Hono<
       return jsonError(c, 400, "validation_error", "Invalid fetch request", parsed.error.issues);
     const input = parsed.data;
     try {
-      return c.json(
-        await container.searchService.fetch(
-          input.url,
-          input.maxCharacters,
-          c.req.raw.signal,
-          input.offset,
-          input.headingsOnly,
-          input
-        )
+      const started = performance.now();
+      const page = await container.searchService.fetch(
+        input.url,
+        input.maxCharacters,
+        c.req.raw.signal,
+        input.offset,
+        input.headingsOnly,
+        input
       );
+      return c.json({ ...page, latencyMs: Math.round(performance.now() - started) });
     } catch (error) {
       const { code, message, details } = describeFetchError(error);
       return jsonError(c, 502, code, message, details);
