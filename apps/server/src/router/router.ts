@@ -9,6 +9,7 @@ import {
   type InlineQueryOperators
 } from "../core/normalizer.js";
 import { reciprocalRankFusion, type WeightedResultList } from "../core/ranking.js";
+import { BusyError, WorkLimit } from "../app/limit.js";
 import {
   ProviderError,
   type AttemptRecord,
@@ -19,7 +20,7 @@ import {
 } from "../core/types.js";
 import type { ProviderSearchOutput } from "../providers/base.js";
 import type { CircuitBreaker } from "./circuit.js";
-import type { TtlCache } from "./cache.js";
+import { TtlCache } from "./cache.js";
 
 export interface ProviderRoute {
   readonly metadata: ProviderMetadata;
@@ -45,6 +46,12 @@ export interface RouterOptions {
   readonly searchTimeoutMs?: number;
   readonly autoSoftTimeoutMs?: number;
   readonly qualityRouting?: boolean;
+  /**
+   * Maximum number of *actual* concurrent upstream `route.execute` calls.
+   * Defaults to 6. Extra work waits FIFO in a bounded queue instead of
+   * hammering providers (or the local network) with unbounded parallelism.
+   */
+  readonly searchConcurrency?: number;
 }
 
 export interface RouterResult {
@@ -208,6 +215,9 @@ export class SearchRouter {
   #searchTimeoutMs: number;
   readonly #autoSoftTimeoutMs: number;
   #qualityRouting: boolean;
+  readonly #limit: WorkLimit;
+  /** Coalescing-only cache: TTL 0, entries are never stored, only in-flight loads. */
+  readonly #flights = new TtlCache(1_000);
   #generation = 0;
 
   constructor(routes: readonly ProviderRoute[], options: RouterOptions) {
@@ -219,6 +229,12 @@ export class SearchRouter {
     this.#parallelMaxProviders = options.parallelMaxProviders ?? 3;
     this.#searchTimeoutMs = options.searchTimeoutMs ?? 30_000;
     this.#autoSoftTimeoutMs = options.autoSoftTimeoutMs ?? 1_400;
+    this.#limit = new WorkLimit(options.searchConcurrency ?? 6);
+  }
+
+  /** Live concurrency-limiter stats (useful for diagnostics and tests). */
+  get concurrency(): { readonly active: number; readonly queued: number } {
+    return { active: this.#limit.active, queued: this.#limit.queued };
   }
 
   updateRoutes(routes: readonly ProviderRoute[]): void {
@@ -244,6 +260,43 @@ export class SearchRouter {
   }
 
   async search(
+    input: SearchRequest,
+    options: { requestId: string; signal?: AbortSignal; allowedProviders?: readonly string[] }
+  ): Promise<RouterResult> {
+    const startedAt = performance.now();
+    const key = createHash("sha256")
+      .update(JSON.stringify([this.#generation, input, options.allowedProviders]))
+      .digest("hex");
+    let leader = false;
+    try {
+      const { value } = await this.#flights.load<RouterResult>(
+        key,
+        0,
+        (signal) => {
+          leader = true;
+          return this.#runSearch(input, { ...options, signal });
+        },
+        options.signal
+      );
+      return leader
+        ? value
+        : { ...value, attempts: [], latencyMs: Math.round(performance.now() - startedAt) };
+    } catch (error) {
+      if (options.signal?.aborted)
+        return {
+          results: [],
+          providersUsed: [],
+          attempts: [],
+          cacheHit: false,
+          deduplicatedCount: 0,
+          latencyMs: Math.round(performance.now() - startedAt),
+          status: "empty"
+        };
+      throw error;
+    }
+  }
+
+  async #runSearch(
     input: SearchRequest,
     options: { requestId: string; signal?: AbortSignal; allowedProviders?: readonly string[] }
   ): Promise<RouterResult> {
@@ -338,6 +391,7 @@ export class SearchRouter {
 
       const overrideInput = runOptions.overrideInput ?? input;
       const t0 = performance.now();
+      let execStarted = false;
       try {
         const execSignals = [signal, AbortSignal.timeout(route.timeoutMs)];
         if (hedgeSignal) execSignals.push(hedgeSignal);
@@ -345,13 +399,18 @@ export class SearchRouter {
         const routeOps =
           overrideInput === input ? inlineOps : parseInlineQueryOperators(overrideInput.query);
         const routeInput = adaptInputForRoute(overrideInput, route.metadata, routeOps);
+        // Only the real upstream call is bounded: everything else (ranking,
+        // filtering, cache writes) stays outside the limiter.
         const {
           output,
           credentialId,
           ignoredFilters: routeIgnored
-        } = await route.execute(routeInput, {
-          requestId: options.requestId,
-          signal: execSignal
+        } = await this.#limit.run(execSignal, () => {
+          execStarted = true;
+          return route.execute(routeInput, {
+            requestId: options.requestId,
+            signal: execSignal
+          });
         });
         if (isCancelled()) {
           settle();
@@ -393,6 +452,24 @@ export class SearchRouter {
           return [];
         }
         const latencyMs = Math.round(performance.now() - t0);
+        if (!execStarted) {
+          // Rejected by the concurrency limiter before any upstream call ran.
+          // Queue pressure must never poison the circuit breaker: `circuit.allow`
+          // already flipped open -> half_open, and it stays half_open (a free
+          // probe slot) because we record nothing here.
+          const busy = error instanceof BusyError;
+          attempts.push({
+            provider: providerId,
+            status: busy ? "skipped" : "timeout",
+            latencyMs,
+            resultCount: 0,
+            errorCode: busy ? "unknown" : "timeout",
+            errorMessage: busy
+              ? "Skipped: search concurrency limit reached"
+              : "Aborted while waiting for a concurrency slot"
+          });
+          return [];
+        }
         const failure = error instanceof ProviderError ? error.failure : undefined;
         const isTimeout =
           failure?.code === "timeout" ||

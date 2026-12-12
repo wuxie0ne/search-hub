@@ -60,7 +60,7 @@ describe("SearchRouter cancellation & cache hygiene", () => {
     // Let the cancelled provider finish; it must not append attempts/providers/lists
     // to the already-returned response.
     await sleep(400);
-    expect(slowResolutions).toBe(1);
+    await vi.waitFor(() => expect(slowResolutions).toBe(1));
     expect(res.attempts).toHaveLength(attemptsAfterRace);
     expect(res.attempts.filter((a) => a.provider === "serper")).toHaveLength(1);
     expect(res.providersUsed).toEqual(["tavily"]);
@@ -91,7 +91,7 @@ describe("SearchRouter cancellation & cache hygiene", () => {
     setTimeout(() => controller.abort(), 40);
 
     const res = await pending;
-    expect(slowResolutions).toBe(1);
+    await vi.waitFor(() => expect(slowResolutions).toBe(1));
     expect(res.attempts).toEqual([]);
     expect(res.providersUsed).toEqual([]);
     expect(res.results).toEqual([]);

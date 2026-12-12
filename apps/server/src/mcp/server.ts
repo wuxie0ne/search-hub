@@ -335,7 +335,9 @@ export function createMcpServer(
         if (params.mergeResults) {
           const mergedResults = budgeted.mergedResults ?? [];
           const searchId =
-            mergedResults.length > 0 ? searchService.saveResults(mergedResults, access) : undefined;
+            mergedResults.length > 0
+              ? searchService.saveResults(budgeted.snapshotResults ?? mergedResults, access)
+              : undefined;
           const merged = mergedResults.map(({ normalizedUrl: _ignored, ...rest }) =>
             params.verbose ? { ...rest, normalizedUrl: _ignored } : rest
           );

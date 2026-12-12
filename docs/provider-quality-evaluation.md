@@ -359,3 +359,4 @@ P95 在 9 条样本下等于最大值。Token 按结果 JSON 字符数除以 3.5
 - 批量检索按各查询名次轮流选取，合并同一 URL 的来源后截取数量，再分配摘要预算。按合并后顺序生成快照。小预算应同时检查查询覆盖与摘要字符总数。
 - 章节和表格、代码块、链接的筛选发生在本地，找不到时返回空正文与提示，避免无关内容占据上下文。UTF-16 偏移以筛选后的文本为准。
 - 本次为离线回归。未重新测量线上延迟、Token、官方命中、报错定位、中文、时效、过滤合规与稳定性，沿用上轮基线。
+- 2026-12-12 — Added process-local queues and shared in-flight searches. Documentation discovery checks two bounded indexes sequentially and returns at most 40 same-site links. Offline fixtures cover version preference, Markdown alternatives and missing indexes. No live provider measurements or weight changes.

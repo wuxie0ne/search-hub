@@ -57,6 +57,7 @@ export interface BatchBudgetMetadata {
 
 export interface BatchBudgetResult<T extends BatchResultLike> {
   readonly groups: ReadonlyArray<readonly T[]>;
+  readonly snapshotResults?: readonly T[];
   readonly mergedResults?: ReadonlyArray<T & { readonly matchedQueries: readonly string[] }>;
   readonly metadata: BatchBudgetMetadata;
 }
@@ -270,6 +271,7 @@ export function applyBatchBudget<T extends BatchResultLike>(
     return {
       groups: groups.map((group) => group.results),
       mergedResults: budgeted.items,
+      snapshotResults: capped,
       metadata
     };
   }

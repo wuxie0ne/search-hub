@@ -414,28 +414,43 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
     });
     if (!cred) return jsonError(c, 404, "not_found", "Credential not found");
 
-    const providerRow = await container.db.query.providers.findFirst({
-      where: eq(providers.code, cred.providerCode)
-    });
     const adapter = container.registry.get(cred.providerCode);
     if (!adapter) return jsonError(c, 404, "not_found", "Provider adapter not found");
 
+    const providerRow = await container.db.query.providers.findFirst({
+      where: eq(providers.code, cred.providerCode)
+    });
+    // Targeted, coordinator-charged lease: the probe always uses the requested
+    // credential and consumes concurrency/RPM/daily/monthly capacity exactly
+    // like a routed request. Disabled and invalid keys stay probeable (state is
+    // preserved), while cooldown and exhausted credentials report 429.
+    const lease = await container.keyPool.acquireDiagnostic(id);
+    if (!lease.ok) {
+      if (lease.reason === "not_found") {
+        return jsonError(c, 404, "not_found", "Credential not found");
+      }
+      return jsonError(
+        c,
+        429,
+        "credential_limited",
+        `Credential is temporarily unavailable (${lease.reason})`,
+        { reason: lease.reason }
+      );
+    }
+
     const t0 = performance.now();
     try {
-      const secret = container.secretBox.decrypt(
-        cred.encryptedSecret,
-        credentialAad(cred.providerCode, cred.id)
-      );
       const output = await adapter.search(
         SearchRequestSchema.parse({ query: "SearchHub connectivity test", maxResults: 1 }),
         {
-          credential: secret,
+          credential: lease.secret,
           ...(providerRow?.baseUrl ? { endpoint: providerRow.baseUrl } : {}),
           timeoutMs: providerRow?.timeoutMs ?? 10_000,
           signal: AbortSignal.timeout(container.config.PROVIDER_TIMEOUT_MS),
           requestId: c.get("requestId")
         }
       );
+      // Health bookkeeping never rewrites operator intent or terminal states.
       await container.keyPool.recordSuccess(cred.id);
       return c.json({
         ok: true,
@@ -455,6 +470,8 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
         },
         502
       );
+    } finally {
+      lease.release();
     }
   });
 

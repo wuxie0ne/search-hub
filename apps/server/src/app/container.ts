@@ -106,12 +106,15 @@ export async function createContainer(config: AppConfig, logger: Logger): Promis
 
   const keyPool = new KeyPoolService(db, secretBox);
   const circuit = new CircuitBreaker();
-  const searchCache = config.SEARCH_CACHE_ENABLED ? new TtlCache(1_000) : undefined;
-  const fetchCache = new TtlCache(500);
+  const searchCache = config.SEARCH_CACHE_ENABLED
+    ? new TtlCache({ maxEntries: 1000, maxBytes: 16 * 1024 * 1024 })
+    : undefined;
+  const fetchCache = new TtlCache({ maxEntries: 500, maxBytes: 24 * 1024 * 1024 });
   const rateLimiter = new RateLimiter(db);
 
   const routes = await buildRoutesFromDb(db, registry, keyPool);
   const router = new SearchRouter(routes, {
+    searchConcurrency: config.SEARCH_CONCURRENCY ?? 6,
     circuit,
     ...(searchCache ? { cache: searchCache } : {}),
     searchTimeoutMs: config.SEARCH_TIMEOUT_MS

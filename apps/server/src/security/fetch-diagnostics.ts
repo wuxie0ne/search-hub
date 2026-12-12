@@ -1,6 +1,7 @@
 import type { FetchPayloadKind, FetchQualityNote } from "../core/types.js";
 
 export type FetchErrorCode =
+  | "fetch_busy"
   | "invalid_url"
   | "ssrf_blocked"
   | "dns_error"
@@ -22,6 +23,7 @@ interface FetchErrorDetails {
 }
 
 const hints: Record<FetchErrorCode, string> = {
+  fetch_busy: "Retry in a few seconds or reduce concurrent reads.",
   invalid_url: "Use an absolute public HTTP or HTTPS URL.",
   ssrf_blocked: "Use a public HTTP or HTTPS URL on a standard port, without embedded credentials.",
   dns_error: "Check the hostname or search for the current public URL.",

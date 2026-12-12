@@ -185,7 +185,9 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
       if (parsed.data.mergeResults) {
         const merged = budgeted.mergedResults ?? [];
         const searchId =
-          merged.length > 0 ? container.searchService.saveResults(merged, access) : undefined;
+          merged.length > 0
+            ? container.searchService.saveResults(budgeted.snapshotResults ?? merged, access)
+            : undefined;
         return c.json({
           requestId,
           ...(searchId !== undefined ? { searchId } : {}),

@@ -362,6 +362,22 @@ describe("HTTP API integration", () => {
         { maxResults: 5, freshness: "month", includeDomains: ["github.com"] },
         { maxResults: 5, freshness: "month", includeDomains: ["github.com"] }
       ]);
+      const batch = await mcpClient.callTool({
+        name: "search_many",
+        arguments: {
+          queries: ["first topic", "second topic"],
+          mergeResults: true,
+          maxTotalResults: 2,
+          includeContent: true
+        }
+      });
+      const merged = batch.structuredContent as { searchId: string; results: unknown[] };
+      expect(merged.results).toHaveLength(2);
+      const saved = await mcpClient.callTool({
+        name: "get_search_content",
+        arguments: { searchId: merged.searchId, resultIndex: 1 }
+      });
+      expect(saved.structuredContent).toMatchObject({ source: "provider", content: "Body 1" });
     } finally {
       await mcpClient.close();
       await mcpServer.close();

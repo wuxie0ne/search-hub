@@ -30,7 +30,9 @@ import {
   type SearchRouter
 } from "../router/router.js";
 import { FetchError } from "../security/fetch-diagnostics.js";
-import { fetchPublicText } from "../security/ssrf.js";
+import { BusyError, WorkLimit } from "./limit.js";
+import { discover } from "../security/discovery.js";
+import { fetchPublicText, requestPublicHttp } from "../security/ssrf.js";
 
 export interface SearchAccess {
   readonly apiTokenId?: string;
@@ -97,6 +99,7 @@ export function summarizeProviderStatus(items: readonly ProviderStatusItem[]): {
 }
 
 export class SearchService {
+  readonly #readLimit: WorkLimit;
   readonly #snapshots = new SearchSnapshots();
   readonly #router: SearchRouter;
   readonly #db: AppDatabase;
@@ -117,6 +120,7 @@ export class SearchService {
     logger?: Pick<Logger, "debug">;
     keyPool?: Pick<KeyPoolService, "inspectAll">;
   }) {
+    this.#readLimit = new WorkLimit(deps.config.FETCH_CONCURRENCY ?? 4);
     this.#router = deps.router;
     this.#db = deps.db;
     this.#fetchCache = deps.fetchCache;
@@ -245,31 +249,43 @@ export class SearchService {
     options: Partial<FetchRequest> = {}
   ): Promise<FetchResponse> {
     const startedAt = performance.now();
-    const key = `fetch:v5:${options.pages ?? "default"}:${createHash("sha256").update(url).digest("hex")}`;
+    const key = options.discover
+      ? "discover:v1:" +
+        createHash("sha256")
+          .update(JSON.stringify([url, options.discoveryQuery ?? ""]))
+          .digest("hex")
+      : `fetch:v5:${options.pages ?? "default"}:${createHash("sha256").update(url).digest("hex")}`;
     let cached: FetchedPage;
     let cacheHit = false;
     try {
       ({ value: cached, cacheHit } = await this.#fetchCache.load<FetchedPage>(
         key,
         3600,
-        async (sharedSignal) => {
-          const { truncated: _, ...page } = await fetchPublicText(url, {
-            timeoutMs: this.#config.PROVIDER_TIMEOUT_MS,
-            ...(options.pages ? { pages: options.pages } : {}),
-            ...(this.#config.SEARCHHUB_RENDER_ENDPOINT
-              ? { renderEndpoint: this.#config.SEARCHHUB_RENDER_ENDPOINT }
-              : {}),
-            ...(this.#config.SEARCHHUB_EXTRACT_ENDPOINT
-              ? { extractEndpoint: this.#config.SEARCHHUB_EXTRACT_ENDPOINT }
-              : {}),
-            signal: sharedSignal
-          });
-          return page;
-        },
+        (sharedSignal) =>
+          this.#readLimit.run(sharedSignal, async () => {
+            if (options.discover)
+              return discover(url, options.discoveryQuery ?? "", sharedSignal, requestPublicHttp);
+            const { truncated: _, ...page } = await fetchPublicText(url, {
+              timeoutMs: this.#config.PROVIDER_TIMEOUT_MS,
+              ...(options.pages ? { pages: options.pages } : {}),
+              ...(this.#config.SEARCHHUB_RENDER_ENDPOINT
+                ? { renderEndpoint: this.#config.SEARCHHUB_RENDER_ENDPOINT }
+                : {}),
+              ...(this.#config.SEARCHHUB_EXTRACT_ENDPOINT
+                ? { extractEndpoint: this.#config.SEARCHHUB_EXTRACT_ENDPOINT }
+                : {}),
+              signal: sharedSignal
+            });
+            return page;
+          }),
         signal,
         options.refresh
       ));
-    } catch (error) {
+    } catch (cause) {
+      const error =
+        cause instanceof BusyError
+          ? new FetchError("fetch_busy", "Page queue full. Retry soon.", 429)
+          : cause;
       this.#logger?.debug({
         event: "fetch",
         status: "error",

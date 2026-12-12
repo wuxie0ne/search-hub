@@ -7,7 +7,8 @@ import {
   KeyPoolCoordinator,
   type CredentialCandidate,
   type CredentialInspection,
-  type CredentialLease
+  type CredentialLease,
+  type CredentialUnavailableReason
 } from "./coordinator.js";
 
 const COOLDOWN_429_MS = 60_000;
@@ -22,6 +23,16 @@ export interface AcquiredCredential {
   readonly secret: string;
   release(): void;
 }
+
+/** Result of a targeted, operator-triggered diagnostic lease. */
+export type DiagnosticLeaseOutcome =
+  | {
+      readonly ok: true;
+      readonly lease: CredentialLease;
+      readonly secret: string;
+      release(): void;
+    }
+  | { readonly ok: false; readonly reason: "not_found" | CredentialUnavailableReason };
 
 export interface ProviderKeyPoolInspection {
   readonly providerCode: string;
@@ -102,6 +113,61 @@ export class KeyPoolService {
         this.coordinator.release(lease.leaseId);
       }
     };
+  }
+
+  /**
+   * Targeted lease for an explicit credential connectivity probe. Unlike
+   * `acquire`, it always selects the requested credential (no weighted ring) so
+   * the operator tests exactly the key they clicked.
+   *
+   * Capacity is charged through the shared coordinator, so concurrency, RPM,
+   * daily and monthly quota are honoured and a probe cannot slip past the same
+   * limits the router enforces. Cooldown, exhausted and saturated credentials
+   * are reported as limits instead of being silently probed.
+   *
+   * Operator-disabled and terminal `invalid` credentials remain probeable so an
+   * operator can verify a secret before re-enabling it; their persisted state is
+   * never rewritten here (probe status is overridden in-memory only).
+   */
+  async acquireDiagnostic(credentialId: string, now = Date.now()): Promise<DiagnosticLeaseOutcome> {
+    const row = await this.#db.query.credentials.findFirst({
+      where: eq(credentials.id, credentialId)
+    });
+    if (!row) return { ok: false, reason: "not_found" };
+
+    const base = this.#toCandidates([row], new Date(now))[0]!;
+    const probe: CredentialCandidate = {
+      ...base,
+      operatorDisabled: false,
+      status: base.status === "invalid" || base.status === "disabled" ? "active" : base.status
+    };
+
+    const blocked = this.coordinator.inspect([probe], now)[0]?.reason ?? null;
+    if (blocked) return { ok: false, reason: blocked };
+
+    const lease = this.coordinator.acquire(row.providerCode, [probe], randomUUID(), undefined, now);
+    if (!lease) {
+      const reason = this.coordinator.inspect([probe], now)[0]?.reason ?? null;
+      return { ok: false, reason: reason ?? "concurrency" };
+    }
+
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      this.coordinator.release(lease.leaseId);
+    };
+
+    try {
+      const secret = this.#secretBox.decrypt(
+        row.encryptedSecret,
+        credentialAad(row.providerCode, row.id)
+      );
+      return { ok: true, lease, secret, release };
+    } catch (error) {
+      release();
+      throw error;
+    }
   }
 
   /**
