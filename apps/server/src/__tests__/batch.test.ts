@@ -55,7 +55,8 @@ function fakeSearchService(fixtures: Record<string, FixtureItem[]>): SearchServi
         req.query,
         items.map((entry) => item(entry.slug, entry.snippet, entry.content))
       );
-    }
+    },
+    saveResults: () => "search-merged"
   } as unknown as SearchService;
 }
 
@@ -197,6 +198,68 @@ describe("batch budget core", () => {
     expect(out.metadata.returnedResults).toBe(2);
     expect(out.metadata.droppedResults).toBe(1);
   });
+
+  it("round-robins across queries, unions providers, and keeps the best content", () => {
+    const groups: BatchSearchGroup<SearchResult>[] = [
+      {
+        query: "q1",
+        results: [
+          { ...item("shared", "short"), content: "tiny", providers: ["alpha"] },
+          { ...item("q1-only", "only one"), providers: ["alpha"] }
+        ]
+      },
+      {
+        query: "q2",
+        results: [
+          {
+            ...item("shared", "a much longer shared snippet"),
+            content: "longer shared content",
+            providers: ["beta"]
+          },
+          { ...item("q2-only", "only two"), providers: ["beta"] }
+        ]
+      }
+    ];
+    const out = applyBatchBudget(groups, {
+      mergeResults: true,
+      maxTotalResults: 3,
+      maxTotalSnippetChars: 1_000
+    });
+    expect(out.mergedResults!.map((r) => r.normalizedUrl)).toEqual([
+      "https://example.com/shared",
+      "https://example.com/q1-only",
+      "https://example.com/q2-only"
+    ]);
+    const shared = out.mergedResults![0]!;
+    expect(shared.matchedQueries).toEqual(["q1", "q2"]);
+    expect(shared.snippet).toBe("a much longer shared snippet");
+    expect(shared.content).toBe("longer shared content");
+    expect(shared.providers).toEqual(["alpha", "beta"]);
+    expect(out.metadata.droppedResults).toBe(0);
+  });
+
+  it("caps merged results before allocating the snippet budget", () => {
+    const groups: BatchSearchGroup<SearchResult>[] = [
+      { query: "q1", results: [item("a1", LONG), item("a2", LONG)] },
+      { query: "q2", results: [item("b1", LONG), item("b2", LONG)] }
+    ];
+    const out = applyBatchBudget(groups, {
+      mergeResults: true,
+      maxTotalResults: 2,
+      maxTotalSnippetChars: 200,
+      maxSnippetChars: 100
+    });
+    expect(out.mergedResults!.map((r) => r.normalizedUrl)).toEqual([
+      "https://example.com/a1",
+      "https://example.com/b1"
+    ]);
+    expect(out.metadata.droppedResults).toBe(2);
+    expect(out.metadata.returnedResults).toBe(2);
+    expect(out.metadata.snippetCharsUsed).toBeLessThanOrEqual(200);
+    expect(out.metadata.snippetCharsUsed).toBe(
+      out.mergedResults!.reduce((sum, r) => sum + r.snippet.length, 0)
+    );
+  });
 });
 
 describe("batch search REST and MCP defaults", () => {
@@ -264,10 +327,12 @@ describe("batch search REST and MCP defaults", () => {
         arguments: { queries: ["q1", "bad", "q2"], mergeResults: true, maxTotalResults: 5 }
       });
       const data = res.structuredContent as {
+        searchId: string;
         results: Array<{ matchedQueries: string[] }>;
         searches: Array<{ query: string; errorCode: string }>;
         budget: { merged: boolean; droppedResults: number };
       };
+      expect(data.searchId).toBe("search-merged");
       expect(data.results).toHaveLength(2);
       expect(data.results[0]!.matchedQueries).toEqual(["q1", "q2"]);
       expect(data.searches).toHaveLength(1);
@@ -327,11 +392,13 @@ describe("batch search REST and MCP defaults", () => {
     expect(merged.status).toBe(200);
     const mergedJson = (await merged.json()) as {
       requestId: string;
+      searchId: string;
       results: Array<{ normalizedUrl: string; matchedQueries: string[] }>;
       searches: Array<{ query: string; error: { code: string } }>;
       budget: { droppedResults: number };
     };
     expect(mergedJson.requestId).toBe("req-rest");
+    expect(mergedJson.searchId).toBe("search-merged");
     expect(mergedJson.results).toHaveLength(1);
     expect(mergedJson.results[0]!.normalizedUrl).toBe("https://example.com/q1-a");
     expect(mergedJson.results[0]!.matchedQueries).toEqual(["q1"]);

@@ -12,6 +12,7 @@ import {
   type FetchResponse,
   type ProviderCapability,
   type ProviderMetadata,
+  type SearchResult,
   type SearchRequest,
   type SearchResponse,
   type SupportedFilters
@@ -139,6 +140,14 @@ export class SearchService {
     return counts;
   }
 
+  get toolProfile() {
+    return this.#config.MCP_TOOL_PROFILE ?? "full";
+  }
+
+  saveResults(results: readonly SearchResult[], access: SearchAccess): string {
+    return this.#snapshots.create(results, access);
+  }
+
   async search(
     input: SearchRequest,
     requestId: string,
@@ -179,7 +188,7 @@ export class SearchService {
         requestId,
         status,
         ...result,
-        searchId: this.#snapshots.create(result.results, access)
+        searchId: this.saveResults(result.results, access)
       };
     } catch (error) {
       const latencyMs = Math.round(performance.now() - startedAt);

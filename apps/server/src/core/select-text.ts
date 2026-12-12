@@ -1,5 +1,6 @@
 import type { FetchRequest, FetchResponse, FetchedPage } from "./types.js";
 import { indexMarkdownHeadings } from "./markdown-headings.js";
+import { resolveSelection, type SelectionOptions } from "./markdown-selection.js";
 
 function lineOffset(text: string, line: number) {
   let pos = 0;
@@ -11,13 +12,18 @@ function lineOffset(text: string, line: number) {
   return pos;
 }
 
-/** All positions refer to the complete extracted text, including when filtering by line. */
+/**
+ * All positions refer to the complete selected text: the full extracted page when
+ * no `section`/`extract` is requested, otherwise the narrowed subset, including
+ * when filtering by line.
+ */
 export function selectText(
   page: FetchedPage,
   cacheHit: boolean,
-  options: Partial<FetchRequest>
+  options: Partial<FetchRequest> & SelectionOptions
 ): FetchResponse {
-  const { content: text } = page;
+  const { text, notes } = resolveSelection(page.content, options);
+  const qualityNotes = [...(page.qualityNotes ?? []), ...notes];
   const base = {
     ...page,
     cacheHit,
@@ -25,7 +31,8 @@ export function selectText(
     offset: 0,
     content: "",
     truncated: false,
-    nextOffset: null
+    nextOffset: null,
+    ...(qualityNotes.length ? { qualityNotes } : {})
   };
   if (options.headingsOnly) return { ...base, ...indexMarkdownHeadings(text) };
   const limit = options.maxCharacters ?? 12000;

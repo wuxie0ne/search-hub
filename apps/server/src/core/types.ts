@@ -69,6 +69,10 @@ export const FetchRequestSchema = z
       .regex(/^[1-9]\d{0,4}(?:-[1-9]\d{0,4})?$/)
       .optional()
       .describe("PDF page or inclusive range, up to 20 pages"),
+    section: z.string().trim().min(1).max(300).optional(),
+    extract: z.enum(["tables", "codeBlocks", "links"]).optional(),
+    discover: z.boolean().optional(),
+    discoveryQuery: z.string().trim().min(1).max(300).optional(),
     refresh: z.boolean().optional(),
     find: z.string().trim().min(1).max(200).optional(),
     maxMatches: z.number().int().min(1).max(20).optional(),
@@ -210,7 +214,7 @@ export type ApiScope = z.infer<typeof ApiScopeSchema>;
 export const SearchContentSchema = z
   .object({
     searchId: z.string().min(1).max(128),
-    resultIndex: z.number().int().min(1).max(50),
+    resultIndex: z.number().int().min(1).max(100),
     maxCharacters: FetchRequestSchema.shape.maxCharacters,
     offset: FetchRequestSchema.shape.offset
   })
