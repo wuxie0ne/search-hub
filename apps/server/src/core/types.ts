@@ -64,6 +64,11 @@ export const FetchRequestSchema = z
     url: z.url(),
     maxCharacters: z.number().int().min(200).max(100_000).default(12_000),
     offset: z.number().int().min(0).default(0),
+    pages: z
+      .string()
+      .regex(/^[1-9]\d{0,4}(?:-[1-9]\d{0,4})?$/)
+      .optional()
+      .describe("PDF page or inclusive range, up to 20 pages"),
     refresh: z.boolean().optional(),
     find: z.string().trim().min(1).max(200).optional(),
     maxMatches: z.number().int().min(1).max(20).optional(),
@@ -175,7 +180,9 @@ export interface FetchedPage {
   readonly publishedAt?: string;
   readonly content: string;
   readonly contentType?: string;
-  readonly kind: Exclude<FetchPayloadKind, "pdf" | "binary">;
+  readonly kind: Exclude<FetchPayloadKind, "binary">;
+  readonly pagesRead?: readonly number[];
+  readonly pageCount?: number;
   readonly qualityNotes?: readonly FetchQualityNote[];
   readonly fetchedAt: string;
 }

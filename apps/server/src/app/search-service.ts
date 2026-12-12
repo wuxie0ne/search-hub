@@ -236,7 +236,7 @@ export class SearchService {
     options: Partial<FetchRequest> = {}
   ): Promise<FetchResponse> {
     const startedAt = performance.now();
-    const key = `fetch:v4:${createHash("sha256").update(url).digest("hex")}`;
+    const key = `fetch:v5:${options.pages ?? "default"}:${createHash("sha256").update(url).digest("hex")}`;
     let cached: FetchedPage;
     let cacheHit = false;
     try {
@@ -246,6 +246,13 @@ export class SearchService {
         async (sharedSignal) => {
           const { truncated: _, ...page } = await fetchPublicText(url, {
             timeoutMs: this.#config.PROVIDER_TIMEOUT_MS,
+            ...(options.pages ? { pages: options.pages } : {}),
+            ...(this.#config.SEARCHHUB_RENDER_ENDPOINT
+              ? { renderEndpoint: this.#config.SEARCHHUB_RENDER_ENDPOINT }
+              : {}),
+            ...(this.#config.SEARCHHUB_EXTRACT_ENDPOINT
+              ? { extractEndpoint: this.#config.SEARCHHUB_EXTRACT_ENDPOINT }
+              : {}),
             signal: sharedSignal
           });
           return page;

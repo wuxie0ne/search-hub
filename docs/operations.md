@@ -73,3 +73,16 @@ Configuration, credentials, and search logs survive a restart in SQLite. Active 
 5. Roll back by restoring the database backup if a migration is destructive; do not manually edit applied migration rows.
 
 SQLite runs with WAL, `foreign_keys=ON`, `synchronous=NORMAL`, a five-second busy timeout, and owner-only `0600` files. Back up the complete database with the provided script rather than copying a live database file directly.
+
+## Resource limits and extraction
+
+Run one server process per database. Daily and monthly counters survive a restart through the additive `quota_windows` table. API token windows start on first use and last 24 hours or 30 days. Provider key counters reset at midnight UTC daily or on the first of the month. RPM, concurrent leases and caches are process-local. Multiple writers can make conflicting quota decisions.
+
+Page and search caches each use a 32 MiB estimated LRU budget. Concurrent page reads share a loader. Cancelling the last reader aborts the load. PDF extraction permits one worker and four queued jobs per process. The worker has a 128 MiB old-generation heap limit and runs within the request timeout. These limits do not cap total process RSS.
+
+Local HTML extraction is the default. If direct extraction yields very little text, the server can POST `{"url":"<final public URL>"}` to two optional HTTPS processors in order.
+
+- `SEARCHHUB_EXTRACT_ENDPOINT` returns JSON with a `markdown` string.
+- `SEARCHHUB_RENDER_ENDPOINT` returns rendered HTML. Supply your own isolated browser service with public-only egress restrictions for navigation and subresources.
+
+Configure only trusted endpoints. They receive the entire URL including its query string. No client cookies or provider keys are sent. Redirects from processors are refused. Results must improve the extracted length. Unset both variables to keep all extraction local. The gateway does not install a browser.

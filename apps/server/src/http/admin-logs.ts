@@ -2,7 +2,8 @@ import { desc, gte } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppContainer } from "../app/container.js";
-import { SearchRequestSchema } from "../core/types.js";
+import { describeFetchError } from "../security/fetch-diagnostics.js";
+import { FetchRequestSchema, SearchRequestSchema } from "../core/types.js";
 import { credentials, providers, searchLogs, settings } from "../db/index.js";
 import { RouterError } from "../router/router.js";
 import { jsonError, requireAdmin, type AppEnv } from "./middleware.js";
@@ -79,6 +80,28 @@ export function createAdminLogsAndSettingsRoutes(container: AppContainer): Hono<
         createdAt: r.createdAt.toISOString()
       }))
     });
+  });
+
+  app.post("/fetch/playground", async (c) => {
+    const parsed = FetchRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      return jsonError(c, 400, "validation_error", "Invalid fetch request", parsed.error.issues);
+    const input = parsed.data;
+    try {
+      return c.json(
+        await container.searchService.fetch(
+          input.url,
+          input.maxCharacters,
+          c.req.raw.signal,
+          input.offset,
+          input.headingsOnly,
+          input
+        )
+      );
+    } catch (error) {
+      const { code, message, details } = describeFetchError(error);
+      return jsonError(c, 502, code, message, details);
+    }
   });
 
   app.post("/search/playground", async (c) => {

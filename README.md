@@ -6,9 +6,10 @@ SearchHub is a self-hosted AI search gateway and MCP server. It exposes one unif
 
 - **Pragmatic TypeScript monolith** on Node.js 24 (`apps/server` + `apps/web`), with `mise` pinning Node.js (`24.22.3`) and `pnpm` (`12.28.0`).
 - **Hono REST + Admin API and official `@modelcontextprotocol/sdk` server** supporting Streamable HTTP (`/mcp`, Bearer authentication + session isolation) and `stdio` transport.
-- **Six MCP tools** with context-aware response budgets and paginated page reading:
+- **Seven MCP tools** with context-aware response budgets and paginated page reading:
   - `search_web` (defaults: `maxResults: 5`, `maxSnippetChars: 700`)
   - `search_many` (up to 5 queries, defaults: `maxSnippetChars: 500`, `maxTotalSnippetChars: 8000`)
+  - `get_search_content` (read a numbered result from a short-lived search snapshot)
   - `fetch_url` (public page reading with `contentType`, `kind`, `qualityNotes`, pagination via `offset` / `totalLength` / `nextOffset`, and an optional `headingsOnly` outline)
   - `fetch_many` (up to 10 URLs, concurrency cap 5, default `maxTotalCharacters: 16000`)
   - `get_capabilities`, `get_provider_status`
@@ -16,7 +17,7 @@ SearchHub is a self-hosted AI search gateway and MCP server. It exposes one unif
 - **Routing, freshness, and reliability**:
   - `auto` (intent-aware hedged soft-timeout + fallback cascade), `fallback`, `parallel` (weighted RRF + domain diversity cap), and `single`.
   - Best-effort filter relaxation with `ignoredFilters`, or `strictFilters: true` (hard-drops known expired items and reports `unverifiedFreshnessCount`).
-  - Process-local Key Pool (concurrency, RPM, quota, cooldowns), circuit breaker, and case-preserving TTL search cache (auto-invalidated on route or policy updates).
+  - Key Pool with process-local concurrency and RPM, SQLite-backed long-window quotas and cooldowns, circuit breaker, and case-preserving TTL search cache (auto-invalidated on route or policy updates).
 - **Security & unified quota accounting**:
   - SQLite (Drizzle ORM, WAL, foreign keys, idempotent DDL), AES-256-GCM provider credentials, Argon2id admin passwords, and SHA-256 token lookup alongside AES-256-GCM encrypted token copies for on-demand admin re-copy (`GET /api/admin/v1/tokens/:id/secret` with `Cache-Control: no-store`).
   - REST and MCP account search quota per accepted logical query (`search_many` / `fetch_many` reserve batch counts upfront), while handshakes, tool discovery, `get_capabilities`, and `get_provider_status` use lightweight RPM limiting only.

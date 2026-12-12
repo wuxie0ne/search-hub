@@ -19,6 +19,8 @@ import {
   unsupportedPayload,
   upstreamFetchError
 } from "./fetch-diagnostics.js";
+import { improveExtraction, type ExtractionServices } from "./extraction-backend.js";
+import { extractPdf } from "./pdf.js";
 import { fetchGithubDiscussion } from "./github-discussion.js";
 
 export { FetchError, type FetchErrorCode } from "./fetch-diagnostics.js";
@@ -215,6 +217,7 @@ export async function requestPublicHttp(options: {
   body?: string;
   timeoutMs?: number;
   maxBytes?: number;
+  redirectLimit?: 0;
   signal?: AbortSignal;
   checkSuccessfulHeaders?: (headers: HttpResult["headers"], url: string) => void;
   strictContentEncoding?: boolean;
@@ -260,7 +263,7 @@ export async function requestPublicHttp(options: {
 
       if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
-        if (redirects === MAX_REDIRECTS) {
+        if (redirects === (options.redirectLimit ?? MAX_REDIRECTS)) {
           throw new FetchError("too_many_redirects", "Too many redirects");
         }
         current = validatePublicUrl(new URL(res.headers.location, current));
@@ -428,7 +431,13 @@ export function htmlToCleanMarkdown(
     Object.defineProperty(document, "baseURI", { value: url, configurable: true });
     const article = new Readability(document as unknown as Document, { keepClasses: true }).parse();
     if (article?.content) {
-      contentHtml = article.content;
+      // Documentation tables and examples can sit outside Readability's article.
+      const main = $raw("main, [role=main], article").first();
+      const blocks = "pre,table";
+      contentHtml =
+        main.find(blocks).length > load(article.content)(blocks).length
+          ? main.toString()
+          : article.content;
       if (article.title?.trim()) extractedTitle = article.title.trim();
       if (article.publishedTime?.trim()) extractedPublishedAt = article.publishedTime.trim();
     }
@@ -551,9 +560,43 @@ function readPageRepresentation(res: HttpResult): Omit<FetchedPage, "fetchedAt" 
 
 export async function fetchPublicText(
   url: string,
-  options: { maxCharacters?: number; timeoutMs: number; signal?: AbortSignal }
+  options: ExtractionServices & {
+    pages?: string;
+    maxCharacters?: number;
+    timeoutMs: number;
+    signal?: AbortSignal;
+  }
 ): Promise<FetchedPage & { truncated: boolean }> {
   const source = validatePublicUrl(url);
+  const deadline = AbortSignal.timeout(options.timeoutMs);
+  const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+  const readPdf = async (
+    originalResponse: HttpResult
+  ): Promise<FetchedPage & { truncated: boolean }> => {
+    const media = readMediaType(originalResponse.headers["content-type"]);
+    if (originalResponse.body.length > 32) {
+      try {
+        const pdf = await extractPdf(originalResponse.body, options.pages, signal);
+        if (!pdf.content.trim()) throw unsupportedPayload("pdf", media, originalResponse.url);
+        const truncated =
+          options.maxCharacters !== undefined && pdf.content.length > options.maxCharacters;
+        return {
+          ...pdf,
+          content: pdf.content.slice(0, options.maxCharacters),
+          url: originalResponse.url,
+          kind: "pdf",
+          contentType: "application/pdf",
+          fetchedAt: new Date().toISOString(),
+          truncated
+        };
+      } catch (error) {
+        if (signal.aborted) throw new FetchError("timeout", "PDF reading timed out");
+        if (error instanceof FetchError) throw error;
+      }
+    }
+    throw unsupportedPayload("pdf", media, originalResponse.url);
+  };
+
   const discussion = await fetchGithubDiscussion(source, options, requestPublicHttp);
   if (discussion) {
     const limit = options.maxCharacters;
@@ -574,21 +617,27 @@ export async function fetchPublicText(
       strictContentEncoding: true,
       checkSuccessfulHeaders(headers, finalUrl) {
         const contentType = readMediaType(headers["content-type"]);
-        if (contentType === "application/pdf")
+        if (
+          contentType === "application/pdf" &&
+          Number(headers["content-length"]) > 2 * 1024 * 1024
+        )
           throw unsupportedPayload("pdf", contentType, finalUrl);
       }
     });
   const rawGithubUrl = toGithubRawUrl(source.toString());
   if (rawGithubUrl) {
     try {
-      const rawRes = await requestPage(rawGithubUrl, DEFAULT_FETCH_HEADERS, options.signal);
+      const rawRes = await requestPage(rawGithubUrl, DEFAULT_FETCH_HEADERS, signal);
       const contentType = readMediaType(rawRes.headers["content-type"]);
       if (rawRes.status >= 200 && rawRes.status < 300) {
         const kind = sniffPayload(rawRes.body, contentType, rawRes.url);
-        if (kind === "pdf" || kind === "binary")
-          throw unsupportedPayload(kind, contentType, rawRes.url);
+        if (kind === "pdf") return readPdf(rawRes);
+        if (kind === "binary") throw unsupportedPayload(kind, contentType, rawRes.url);
         if (kind !== "html") {
-          const rawText = cleanGithubMarkdown(rawRes.body.toString("utf8"));
+          const sourceText = rawRes.body.toString("utf8");
+          const rawText = /\.md(?:own|x)?$/i.test(source.pathname)
+            ? cleanGithubMarkdown(sourceText)
+            : sourceText;
           const parts = source.pathname.split("/").filter(Boolean);
           const repoTitle =
             parts.length >= 5 ? `${parts[1]}/${parts.slice(4).join("/")}` : undefined;
@@ -616,10 +665,15 @@ export async function fetchPublicText(
     }
   }
 
-  const deadline = AbortSignal.timeout(options.timeoutMs);
-  const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
   const target = source.toString();
   const originalResponse = await requestPage(target, DEFAULT_FETCH_HEADERS, signal);
+  const media = readMediaType(originalResponse.headers["content-type"]);
+  if (
+    originalResponse.status === 200 &&
+    sniffPayload(originalResponse.body, media, originalResponse.url) === "pdf"
+  ) {
+    return readPdf(originalResponse);
+  }
   const original = readPageRepresentation(originalResponse);
   let page = original;
   let bodyBytes = originalResponse.body.length;
@@ -670,13 +724,21 @@ export async function fetchPublicText(
     const extractionNote = assessHtmlExtraction(page.content, bodyBytes);
     if (extractionNote) qualityNotes.push(extractionNote);
   }
+  const improved = await improveExtraction(
+    {
+      ...page,
+      fetchedAt: new Date().toISOString(),
+      ...(qualityNotes.length ? { qualityNotes } : {})
+    },
+    options,
+    signal,
+    requestPublicHttp,
+    htmlToCleanMarkdown
+  );
   const limit = options.maxCharacters;
-  const truncated = limit !== undefined && page.content.length > limit;
   return {
-    ...page,
-    ...(qualityNotes.length > 0 ? { qualityNotes } : {}),
-    content: truncated ? page.content.slice(0, limit) : page.content,
-    truncated,
-    fetchedAt: new Date().toISOString()
+    ...improved,
+    content: improved.content.slice(0, limit),
+    truncated: limit !== undefined && improved.content.length > limit
   };
 }

@@ -30,6 +30,8 @@ const ConfigSchema = z.object({
   MCP_PATH: z.string().startsWith("/").default("/mcp"),
   TRUSTED_ORIGINS: z.string().default("http://localhost:5173,http://localhost:8080"),
   SEARCH_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(30_000),
+  SEARCHHUB_EXTRACT_ENDPOINT: z.url().startsWith("https://").optional(),
+  SEARCHHUB_RENDER_ENDPOINT: z.url().startsWith("https://").optional(),
   PROVIDER_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).default(10_000),
   SEARCH_CACHE_ENABLED: boolEnv.default(true),
   SEARCH_LOG_QUERY_TEXT: boolEnv.default(true),

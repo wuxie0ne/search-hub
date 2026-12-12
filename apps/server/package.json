@@ -20,6 +20,7 @@
     "drizzle-orm": "0.45.4",
     "hono": "4.13.23",
     "linkedom": "^0.18.15",
+    "pdfjs-dist": "6.5.438",
     "pino": "10.4.0",
     "pino-pretty": "13.2.0",
     "turndown": "^7.2.5",

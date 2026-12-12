@@ -31,7 +31,7 @@ const SERVER_INSTRUCTIONS = `SearchHub is your web search and page fetch gateway
 - Start with search_web (one query) or search_many (2-5 parallel sub-queries); no need to call get_capabilities/get_provider_status first.
 - Filters (language, region, freshness, domains) are best-effort unless strictFilters=true; check ignoredFilters.
 - On failure inspect attempts/skippedByFilters diagnostics, relax filters, or fetch known authoritative URLs with fetch_url/fetch_many instead of blindly retrying.
-- Read public HTML/Markdown/text with fetch_url/fetch_many. For long pages use headingsOnly=true then pass a heading offset; follow nextOffset, qualityNotes, hint and alternates. Prefer HTML or the abstract page for arXiv.`;
+- Read public PDF/HTML/Markdown/text with fetch_url/fetch_many. For long pages use headingsOnly=true then pass a heading offset; follow nextOffset, qualityNotes, hint and alternates. Prefer HTML or the abstract page for arXiv.`;
 
 interface AuthExtra {
   requestId: string | number;
@@ -382,7 +382,7 @@ export function createMcpServer(
     {
       title: "Fetch public URL content",
       description:
-        "Read a public HTML, Markdown, or text page. headingsOnly=true returns an outline; then pass a heading offset to read that section. Follow nextOffset to paginate. PDFs/binary files return guidance.",
+        "Read a public HTML, Markdown, or text page. headingsOnly=true returns an outline; then pass a heading offset to read that section. Follow nextOffset to paginate. Use find for literal matches, startLine/endLine for source and pages for PDF ranges.",
       inputSchema: FetchRequestSchema.shape,
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
     },

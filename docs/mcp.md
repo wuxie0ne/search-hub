@@ -16,12 +16,17 @@ The HTTP transport validates Origin, Host/Origin rebinding settings, body size, 
 | --------------------- | --------------------------------------------- | ---------------- | --------------------------------------- |
 | `search_web`          | One unified search                            | `search:read`    | May consume provider quota              |
 | `search_many`         | 1-5 independent directions                    | `search:read`    | May consume quota for each query        |
+| `get_search_content` | Read a saved hit by index | `search:read` and `fetch:read` | May fetch the original URL |
 | `fetch_url`           | Read a public source or its outline           | `fetch:read`     | The fetch cache can satisfy the request |
 | `fetch_many`          | Read 1–10 public sources concurrently         | `fetch:read`     | Up to five concurrent fetches           |
 | `get_capabilities`    | Discover types, filters, providers, limits    | `providers:read` | No upstream call                        |
 | `get_provider_status` | Sanitized health, latency, quota availability | `providers:read` | No upstream call                        |
 
-`research` is reserved for phase two. It must execute a bounded multi-step workflow rather than wrapping one search.
+## Reuse a search
+
+Pass the returned `searchId` and a one-based `resultIndex` to `get_search_content` or `POST /api/v1/search/content`. Saved provider content can be shorter than the original page. If no content was saved, SearchHub fetches the public URL. Use `offset` and `maxCharacters` to paginate. A read costs one quota unit. The process retains snapshots for up to 15 minutes, 500 entries or 8 MiB. Use the same token and retain access to all contributing providers. Search again after expiry or restart.
+
+For `search_many` and `POST /api/v1/search/many`, set `mergeResults` and optionally `maxTotalResults` to receive a combined `results` list with `matchedQueries`. The `searches` list then contains errors only. The default grouped format keeps individual search IDs. The 8,000-character shared snippet budget counts ellipses. Use `maxTotalContentChars` separately when requesting content.
 
 ## Read a section of a long page
 
@@ -32,9 +37,13 @@ The HTTP transport validates Origin, Host/Origin rebinding settings, body size, 
 
 When a negotiated Markdown response looks like source markup, SearchHub requests HTML once within the same deadline. In `qualityNotes`, `markdown_representation_rejected` means the HTML rendering was used. `markdown_fallback_failed` and `markdown_fallback_ineffective` mean the original response was kept.
 
+Use `find` for case-insensitive literal matches. Limit the surrounding text with `contextCharacters` and the count with `maxMatches`. Match offsets identify the term in the full text. For source files, `startLine` and `endLine` are inclusive and one-based. Use `refresh: true` to bypass a saved page.
+
+Text PDFs up to 2 MiB are read locally. Use `pages: "2-5"` or a single page number as a string. At most 20 pages and 500,000 extracted characters are processed per selection. Check `pagesRead` and `pageCount`, then request the next range. Pagination applies within a selection. Scans require a separate OCR service.
+
 ## Registered surface
 
-The server registers the six tools above and `SERVER_INSTRUCTIONS`. It does not currently expose MCP prompts or resources; `research` remains reserved for phase two as noted above.
+The server registers the seven tools above and `SERVER_INSTRUCTIONS`. It does not currently expose MCP prompts or resources.
 
 ## Codex
 
