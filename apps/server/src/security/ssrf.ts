@@ -21,6 +21,7 @@ import {
   upstreamFetchError
 } from "./fetch-diagnostics.js";
 import { improveExtraction, type ExtractionServices } from "./extraction-backend.js";
+import { assessHtmlQuality, assessMarkdownQuality, isBlockingQualityNote } from "./page-quality.js";
 import { extractPdf } from "./pdf.js";
 import { fetchGithubDiscussion } from "./github-discussion.js";
 
@@ -541,7 +542,7 @@ const DEFAULT_FETCH_HEADERS: Record<string, string> = {
 
 const HTML_ONLY_ACCEPT = "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8";
 
-function readPageRepresentation(res: HttpResult): Omit<FetchedPage, "fetchedAt" | "qualityNotes"> {
+function readPageRepresentation(res: HttpResult): Omit<FetchedPage, "fetchedAt"> {
   if (res.status < 200 || res.status >= 300) throw upstreamFetchError(res.status, res.url);
 
   const contentType = readMediaType(res.headers["content-type"]);
@@ -549,13 +550,15 @@ function readPageRepresentation(res: HttpResult): Omit<FetchedPage, "fetchedAt" 
   if (kind === "pdf" || kind === "binary") throw unsupportedPayload(kind, contentType, res.url);
   const raw = res.body.toString("utf8");
   const parsed = kind === "html" ? htmlToCleanMarkdown(raw, res.url) : undefined;
+  const notes = kind === "html" && parsed ? assessHtmlQuality(raw, parsed.markdown).notes : [];
   return {
     url: res.url,
     kind,
     ...(contentType ? { contentType } : {}),
     ...(parsed?.title ? { title: parsed.title } : {}),
     ...(parsed?.publishedAt ? { publishedAt: parsed.publishedAt } : {}),
-    content: parsed?.markdown ?? raw
+    content: parsed?.markdown ?? raw,
+    ...(notes.length ? { qualityNotes: notes } : {})
   };
 }
 
@@ -698,7 +701,8 @@ export async function fetchPublicText(
         signal
       );
       const candidate = readPageRepresentation(htmlResponse);
-      if (candidate.kind === "html" && candidate.content) {
+      const blocked = candidate.qualityNotes?.some(isBlockingQualityNote) ?? false;
+      if (candidate.kind === "html" && candidate.content && !blocked) {
         page = candidate;
         bodyBytes = htmlResponse.body.length;
         qualityNotes.push({
@@ -707,6 +711,12 @@ export async function fetchPublicText(
             "The negotiated Markdown representation was not usable; the HTML rendering was used instead.",
           htmlBytes: bodyBytes,
           extractedChars: original.content.length
+        });
+      } else if (blocked) {
+        qualityNotes.push({
+          code: "markdown_fallback_failed",
+          message:
+            "The HTML request returned an authentication, paywall, or challenge page. The original representation was kept."
         });
       } else if (looksLikeMarkdownSource(candidate.kind, candidate.content)) {
         qualityNotes.push({
@@ -733,19 +743,76 @@ export async function fetchPublicText(
   }
   if (page.kind === "html") {
     const extractionNote = assessHtmlExtraction(page.content, bodyBytes);
-    if (extractionNote) qualityNotes.push(extractionNote);
+    if (extractionNote && !page.qualityNotes?.some((note) => note.code === "thin_extraction"))
+      qualityNotes.push(extractionNote);
   }
-  const improved = await improveExtraction(
-    {
-      ...page,
-      fetchedAt: new Date().toISOString(),
-      ...(qualityNotes.length ? { qualityNotes } : {})
-    },
-    options,
-    signal,
-    requestPublicHttp,
-    htmlToCleanMarkdown
-  );
+  const pageNotes = page.qualityNotes ?? [];
+  const merged = [...pageNotes, ...qualityNotes];
+  const blockedPage = pageNotes.some(isBlockingQualityNote);
+  let notes = merged;
+  // A JS shell or boilerplate-only read is recoverable; mark it thin so the configured
+  // extract/render processor is tried under the same deadline.
+  if (
+    page.kind === "html" &&
+    !blockedPage &&
+    pageNotes.some(
+      (note) => note.code === "javascript_shell" || note.code === "boilerplate_content"
+    ) &&
+    !merged.some((note) => note.code === "thin_extraction")
+  ) {
+    notes = [
+      ...merged,
+      {
+        code: "thin_extraction",
+        message:
+          "Little readable text was extracted. Try a raw/API URL or search for an authoritative copy."
+      }
+    ];
+  }
+  const base: FetchedPage = {
+    ...page,
+    fetchedAt: new Date().toISOString(),
+    ...(notes.length ? { qualityNotes: notes } : {})
+  };
+  let improved = blockedPage
+    ? base
+    : await improveExtraction(base, options, signal, requestPublicHttp, htmlToCleanMarkdown);
+  const usedProcessor =
+    improved !== base &&
+    (improved.qualityNotes ?? []).some(
+      (note) => note.code === "browser_rendered" || note.code === "external_extraction"
+    );
+  if (usedProcessor) {
+    const recheck = assessMarkdownQuality(improved.content, bodyBytes);
+    const unusable =
+      recheck.obstruction === "captcha" ||
+      recheck.obstruction === "login" ||
+      recheck.obstruction === "paywall" ||
+      recheck.obstruction === "boilerplate" ||
+      improved.content.trim().length < 120;
+    if (unusable) {
+      improved = {
+        ...base,
+        qualityNotes: [
+          ...(base.qualityNotes ?? []).filter(
+            (note) => note.code !== "thin_extraction" && note.code !== "javascript_shell"
+          ),
+          {
+            code: "fallback_rejected",
+            message:
+              "The optional processor returned no usable page text (challenge, sign-in, paywall, or empty shell). The direct read was kept."
+          }
+        ]
+      };
+    } else {
+      improved = {
+        ...improved,
+        qualityNotes: (improved.qualityNotes ?? []).filter(
+          (note) => note.code !== "javascript_shell" && note.code !== "boilerplate_content"
+        )
+      };
+    }
+  }
   const limit = options.maxCharacters;
   return {
     ...improved,

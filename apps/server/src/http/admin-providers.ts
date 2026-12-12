@@ -426,6 +426,13 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
     // preserved), while cooldown and exhausted credentials report 429.
     const lease = await container.keyPool.acquireDiagnostic(id);
     if (!lease.ok) {
+      if (lease.reason === "decrypt_failed")
+        return jsonError(
+          c,
+          409,
+          "credential_decrypt_failed",
+          "Cannot decrypt this key. Verify ENCRYPTION_KEY matches the database or re-enter the provider key."
+        );
       if (lease.reason === "not_found") {
         return jsonError(c, 404, "not_found", "Credential not found");
       }

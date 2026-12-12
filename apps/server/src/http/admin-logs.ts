@@ -121,6 +121,11 @@ export function createAdminLogsAndSettingsRoutes(container: AppContainer): Hono<
     });
   });
 
+  app.get("/logs/quality", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json(container.searchService.quality.summary());
+  });
+
   app.get("/logs/reads", (c) => {
     c.header("Cache-Control", "no-store");
     return c.json({ reads: container.searchService.trace.list() });

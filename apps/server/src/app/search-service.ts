@@ -1,3 +1,4 @@
+import { QualityStats } from "./quality-stats.js";
 import { ReadTrace } from "./read-trace.js";
 import { createHash, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
@@ -100,6 +101,7 @@ export function summarizeProviderStatus(items: readonly ProviderStatusItem[]): {
 }
 
 export class SearchService {
+  readonly quality = new QualityStats();
   readonly trace = new ReadTrace();
   readonly #readLimit: WorkLimit;
   readonly #snapshots = new SearchSnapshots();
@@ -184,6 +186,12 @@ export class SearchService {
             ? "partial"
             : "success");
 
+      this.quality.search({
+        ...result,
+        query: input.query,
+        scope: access.apiTokenId ?? "local",
+        status
+      });
       await this.#writeLog({
         requestId,
         apiTokenId: access.apiTokenId ?? null,
@@ -226,6 +234,16 @@ export class SearchService {
       });
       const attemptsJson =
         error instanceof RouterError && error.details?.attempts ? [...error.details.attempts] : [];
+      this.quality.search({
+        query: input.query,
+        scope: access.apiTokenId ?? "local",
+        status: "error",
+        latencyMs,
+        cacheHit: false,
+        attempts: attemptsJson,
+        results: [],
+        deduplicatedCount: 0
+      });
       await this.#writeLog({
         requestId,
         apiTokenId: access.apiTokenId ?? null,
@@ -247,6 +265,7 @@ export class SearchService {
   async getSearchContent(input: SearchContentRequest, access: SearchAccess, signal?: AbortSignal) {
     const item = this.#snapshots.get(input.searchId, input.resultIndex, access);
     const requestId = randomUUID();
+    this.quality.snapshot(!item ? "miss" : item.content ? "provider" : "fetch");
     if (!item) {
       this.trace.add({ kind: "snapshot", requestId, status: "miss", latencyMs: 0 });
       return null;
@@ -334,6 +353,7 @@ export class SearchService {
         cause instanceof BusyError
           ? new FetchError("fetch_busy", "Page queue full. Retry soon.", 429)
           : cause;
+      this.quality.read({ url, failed: true, cacheHit, length: 0 });
       this.trace.add({
         ...context,
         kind: "fetch",
@@ -351,6 +371,13 @@ export class SearchService {
       });
       throw error;
     }
+    this.quality.read({
+      url,
+      failed: false,
+      cacheHit,
+      length: cached.content.length,
+      qualityNotes: cached.qualityNotes
+    });
     this.trace.add({
       ...context,
       kind: "fetch",

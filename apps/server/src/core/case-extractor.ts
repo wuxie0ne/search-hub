@@ -117,7 +117,8 @@ const STOP_WORDS = new Set([
   "指南"
 ]);
 
-const SEARCH_TOOL_NAME_RE = /search_web|search_many|web_search|websearch/i;
+const SEARCH_TOOL_NAME_RE =
+  /search_web|search_many|web_search|websearch|(?:tavily|exa|searchhub)[_.-]+search|search[_.-]+(?:tavily|exa)/i;
 
 /** Redact tokens, keys, emails, and user home directories before storing extracted queries. */
 export function redactSensitiveText(text: string): string {
@@ -246,6 +247,7 @@ function pushQueriesFromArgs(
     });
   };
   if (typeof args.query === "string") pushOne(args.query);
+  else if (typeof args.q === "string") pushOne(args.q);
   if (Array.isArray(args.queries)) {
     for (const q of args.queries) {
       if (typeof q === "string") pushOne(q);

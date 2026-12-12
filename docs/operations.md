@@ -102,3 +102,11 @@ Configure only trusted endpoints. They receive the entire URL including its quer
 Run `pnpm exec tsx scripts/evaluate-relevance.ts` for the synthetic offline suite. Use `--json` for detailed measurements. The fixtures deliberately vary the initial position of useful results. They are test data, not citations.
 
 The optional `qualityRouting` setting applies to general-intent Auto and Parallel searches. It scores developer queries using term coverage, error phrases, versions, source and multi-provider agreement. Auto can wait beyond the soft deadline and try one more route after it reaches the numeric minimum. The default is off. Review [the paired measurements](provider-quality-evaluation.md) before enabling it. `pnpm exec tsx scripts/compare-routing.ts --live` consumes real quota and reports domain matches, elapsed time, attempt counts and estimated tokens.
+
+### Quality diagnostics
+
+Open Request Logs to inspect a bounded sample of search, read and snapshot events. The quality panel uses process-local keyed hashes for short-window repetition. It does not retain raw URLs or queries. This is independent of the existing query logging option.
+
+Run `pnpm exec tsx scripts/search-quality-report.ts --db data/searchhub.db` locally for read-only aggregates. Add `--since 2026-12-13T00:00:00+08:00` to compare earlier and later traffic. Exact repeat counts use a five-minute window per token. Reformulations are a heuristic based on overlap with the previous query. Anonymous traffic shares one scope. Missing query text does not count toward the repeat denominator.
+
+An unreadable credential is excluded from routing without changing its database status. Test it in the provider drawer. If the test reports `credential_decrypt_failed`, check that the configured encryption key matches the database before re-entering the provider key.

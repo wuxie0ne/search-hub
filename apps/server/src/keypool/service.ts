@@ -32,7 +32,10 @@ export type DiagnosticLeaseOutcome =
       readonly secret: string;
       release(): void;
     }
-  | { readonly ok: false; readonly reason: "not_found" | CredentialUnavailableReason };
+  | {
+      readonly ok: false;
+      readonly reason: "not_found" | "decrypt_failed" | CredentialUnavailableReason;
+    };
 
 export interface ProviderKeyPoolInspection {
   readonly providerCode: string;
@@ -57,6 +60,23 @@ export class KeyPoolService {
     this.coordinator = coordinator;
   }
 
+  // Keep only a bounded validation result for each encrypted value. Never cache plaintext.
+  readonly #verified = new Map<string, { payload: string; valid: boolean }>();
+  #canRead(row: typeof credentials.$inferSelect): boolean {
+    const aad = credentialAad(row.providerCode, row.id);
+    const prev = this.#verified.get(aad);
+    if (prev?.payload === row.encryptedSecret) return prev.valid;
+    let valid = true;
+    try {
+      this.#secretBox.decrypt(row.encryptedSecret, aad);
+    } catch {
+      valid = false;
+    }
+    if (this.#verified.size >= 512) this.#verified.delete(this.#verified.keys().next().value!);
+    this.#verified.set(aad, { payload: row.encryptedSecret, valid });
+    return valid;
+  }
+
   #toCandidates(
     rows: readonly (typeof credentials.$inferSelect)[],
     now: Date
@@ -66,8 +86,11 @@ export class KeyPoolService {
       providerCode: r.providerCode,
       alias: r.alias,
       operatorDisabled: r.operatorDisabled,
-      status:
-        r.status === "cooldown" && r.cooldownUntil && r.cooldownUntil <= now ? "active" : r.status,
+      status: !this.#canRead(r)
+        ? "invalid"
+        : r.status === "cooldown" && r.cooldownUntil && r.cooldownUntil <= now
+          ? "active"
+          : r.status,
       weight: r.weight,
       rpmLimit: r.rpmLimit,
       maxConcurrency: r.maxConcurrency,
@@ -135,6 +158,7 @@ export class KeyPoolService {
     });
     if (!row) return { ok: false, reason: "not_found" };
 
+    if (!this.#canRead(row)) return { ok: false, reason: "decrypt_failed" };
     const base = this.#toCandidates([row], new Date(now))[0]!;
     const probe: CredentialCandidate = {
       ...base,

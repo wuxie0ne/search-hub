@@ -145,6 +145,7 @@ export class ProviderError extends Error {
 }
 
 export interface AttemptRecord {
+  readonly refinement?: boolean;
   readonly provider: string;
   readonly credentialId?: string;
   readonly status: "success" | "empty" | "failure" | "timeout" | "skipped";

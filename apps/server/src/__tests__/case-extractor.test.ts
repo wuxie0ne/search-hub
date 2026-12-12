@@ -226,3 +226,13 @@ describe("case extractor", () => {
     expect(formatAnalysisAsMarkdown(analysis)).toContain("第一类");
   });
 });
+
+it("recognizes direct provider search calls but ignores URL readers", () => {
+  const lines = ["mcp__tavily__tavily_search", "mcp__exa__search", "mcp__exa__fetch"].map((name) =>
+    JSON.stringify({ payload: { name, arguments: JSON.stringify({ q: "public docs" }) } })
+  );
+  expect(parseTranscriptJsonl(lines.join("\n"), "example").map((e) => e.query)).toEqual([
+    "public docs",
+    "public docs"
+  ]);
+});

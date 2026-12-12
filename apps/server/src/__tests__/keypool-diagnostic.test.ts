@@ -152,3 +152,16 @@ describe("KeyPoolService.acquireDiagnostic", () => {
     if (!missing.ok) expect(missing.reason).toBe("not_found");
   });
 });
+
+it("skips unreadable ciphertext without charging or changing a key", async () => {
+  const { db, pool } = await setup();
+  const bad = await addCredential(db, { encryptedSecret: "broken" });
+  expect(await pool.acquireDiagnostic(bad)).toEqual({ ok: false, reason: "decrypt_failed" });
+  expect((await pool.inspect("tavily")).availableCredentials).toBe(0);
+  const good = await addCredential(db);
+  const lease = await pool.acquire("tavily");
+  expect(lease?.lease.credentialId).toBe(good);
+  lease?.release();
+  expect(pool.coordinator.snapshot(bad).rpmUsed).toBe(0);
+  expect((await statusOf(db, bad)).status).toBe("active");
+});
