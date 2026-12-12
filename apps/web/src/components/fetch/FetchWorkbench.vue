@@ -143,7 +143,7 @@ function reset() {
             type="number"
             min="200"
             max="100000"
-            step="500"
+            step="1"
             class="field field-sm num"
           />
         </div>
@@ -173,7 +173,7 @@ function reset() {
             v-model.number="form.offset"
             type="number"
             min="0"
-            step="500"
+            step="1"
             class="field field-sm num"
           />
         </div>
@@ -246,7 +246,7 @@ function reset() {
           />
         </div>
         <div class="flex items-end text-[10.5px]" style="color: var(--muted)">
-          文档发现会列出本站索引中的链接。要读正文，请关闭文档发现并粘贴目标链接。主题聚焦与关键词定位可同时使用。
+          文档发现会列出本站索引中的链接。要读正文，请关闭文档发现并粘贴目标链接。
         </div>
       </div>
 

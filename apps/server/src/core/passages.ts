@@ -195,12 +195,21 @@ function scorePassages(query: string, passages: readonly Passage[]): ScoredPassa
   });
 }
 
-function fingerprint(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\u3400-\u9fff]+/g, " ")
-    .trim()
-    .slice(0, 180);
+function excerptStart(passage: Passage, query: string, remaining: number) {
+  if (passage.text.length <= remaining) return passage.start;
+  const lower = passage.text.toLowerCase();
+  const phrase = query.trim().toLowerCase();
+  let index = lower.indexOf(phrase);
+  let length = phrase.length;
+  if (index < 0) {
+    const terms = [...new Set(tokenize(query))].sort((a, b) => b.length - a.length);
+    const term = terms.find((t) => lower.includes(t));
+    if (!term) return passage.start;
+    index = lower.indexOf(term);
+    length = term.length;
+  }
+  const before = Math.max(0, Math.floor((remaining - length) / 3));
+  return passage.start + Math.min(Math.max(0, index - before), passage.text.length - remaining);
 }
 
 /** Rank query-relevant excerpts while preserving source offsets and the character budget. */
@@ -233,7 +242,7 @@ export function selectPassages(
   const seen = new Set<string>();
   const unique: ScoredPassage[] = [];
   for (const item of ranked) {
-    const key = fingerprint(item.passage.text);
+    const key = item.passage.text.trim().replace(/\s+/g, " ");
     if (!key || seen.has(key)) continue;
     seen.add(key);
     unique.push(item);
@@ -250,10 +259,11 @@ export function selectPassages(
       nextOffset = passage.start;
       break;
     }
-    const excerptEnd = Math.min(passage.end, passage.start + remaining);
-    const content = text.slice(passage.start, excerptEnd);
+    const matchStart = excerptStart(passage, query, remaining);
+    const excerptEnd = Math.min(passage.end, matchStart + remaining);
+    const content = text.slice(matchStart, excerptEnd);
     matches.push({
-      offset: passage.start,
+      offset: matchStart,
       content,
       ...(passage.heading ? { heading: passage.heading } : {})
     });

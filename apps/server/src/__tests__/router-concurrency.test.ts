@@ -1,3 +1,4 @@
+import { TtlCache } from "../router/cache.js";
 import { describe, expect, it } from "vitest";
 import { SearchRequestSchema } from "../core/types.js";
 import { tavilyMetadata } from "../providers/adapters/tavily.js";
@@ -229,4 +230,31 @@ describe("SearchRouter upstream concurrency limit", () => {
     const completed = await plain;
     expect(completed.providersUsed).toEqual(["tavily"]);
   });
+});
+
+it("keeps in-flight and cached results separate for different provider permissions", async () => {
+  const gate1 = gate();
+  const providers = ["alpha", "beta"].map((id) => ({
+    ...route(async () => {
+      await gate1.promise;
+      return hit("https://" + id + ".example/");
+    }),
+    metadata: { ...tavilyMetadata, id }
+  }));
+  const router = new SearchRouter(providers, {
+    circuit: new CircuitBreaker(),
+    cache: new TtlCache()
+  });
+  const input = SearchRequestSchema.parse({ query: "lookup", strategy: "auto" });
+  const get = (id: string) => router.search(input, { requestId: id, allowedProviders: [id] });
+  const pair = Promise.all([get("alpha"), get("beta")]);
+  gate1.open();
+  const [a, b] = await pair;
+  expect(a.providersUsed).toEqual(["alpha"]);
+  expect(b.providersUsed).toEqual(["beta"]);
+  for (const id of ["alpha", "beta"]) {
+    const cached = await get(id);
+    expect(cached.cacheHit).toBe(true);
+    expect(cached.results.map((r) => r.url)).toEqual(["https://" + id + ".example/"]);
+  }
 });

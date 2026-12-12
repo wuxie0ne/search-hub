@@ -12,6 +12,7 @@ interface RefinementContext {
   input: SearchRequest;
   signal: AbortSignal;
   enabled: boolean;
+  qualityRoute?: ProviderRoute;
   relax: boolean;
   routes: readonly ProviderRoute[];
   attempts: readonly AttemptRecord[];
@@ -24,6 +25,7 @@ export async function refineSearch({
   input,
   signal,
   enabled,
+  qualityRoute,
   relax,
   routes,
   attempts,
@@ -60,11 +62,16 @@ export async function refineSearch({
       signal.removeEventListener("abort", stop);
     }
   }
+  // A quality probe using the original query consumes the same budget as rewrites.
+  if (qualityRoute && !(await attempt(input.query, qualityRoute, false))) return;
   const relaxed = relax && !hits().length ? relaxBooleanQuery(input.query) : undefined;
   if (
     relaxed &&
     relaxed !== input.query &&
     routes[0] &&
+    !attempts.some(
+      (a) => a.provider === routes[0]?.metadata.id && a.status !== "empty" && a.status !== "success"
+    ) &&
     !(await attempt(relaxed, routes[0], false))
   )
     return;

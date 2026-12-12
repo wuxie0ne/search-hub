@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ProviderError, SearchRequestSchema } from "../core/types.js";
 import { serperMetadata } from "../providers/adapters/serper.js";
 import { tavilyMetadata } from "../providers/adapters/tavily.js";
@@ -155,4 +155,65 @@ describe("SearchRouter smart search compensation", () => {
     expect(res.providersUsed).toEqual(["tavily"]);
     expect(res.results.some((item) => item.url.includes("react.dev/generic"))).toBe(true);
   });
+});
+
+it("shares the two-call budget with quality routing and stays within token scope", async () => {
+  const calls: string[] = [];
+  const routes = ["first", "second", "third", "fourth", "denied"].map((id, i) =>
+    route({ ...tavilyMetadata, id }, i, async () => {
+      calls.push(id);
+      return hit("https://" + id + ".example/unrelated", "Weather forecast");
+    })
+  );
+  const router = new SearchRouter(routes, {
+    circuit: new CircuitBreaker(),
+    qualityRouting: true,
+    autoMaxProviders: 1
+  });
+  const result = await router.search(errorQuery(), {
+    requestId: "both",
+    allowedProviders: ["first", "second", "third", "fourth"]
+  });
+  expect(calls).toEqual(["first", "second", "third"]);
+  expect(result.attempts).toHaveLength(3);
+  const restricted = await router.search(errorQuery(), {
+    requestId: "restricted",
+    allowedProviders: ["denied"]
+  });
+  expect(restricted.providersUsed).toEqual(["denied"]);
+});
+
+it("bounds a slow quality probe even when the upstream ignores cancellation", async () => {
+  vi.useFakeTimers();
+  try {
+    let release!: () => void;
+    let probeSignal: AbortSignal | undefined;
+    const block = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const router = new SearchRouter(
+      [
+        route(tavilyMetadata, 1, async () => hit("https://example.org/weather", "Weather")),
+        route(serperMetadata, 2, async (_input, options) => {
+          probeSignal = options.signal;
+          await block;
+          return hit("https://nodejs.org/api/errors.html", "ERR_INVALID_IP_ADDRESS");
+        })
+      ],
+      { circuit: new CircuitBreaker(), autoMaxProviders: 1, qualityRouting: true }
+    );
+    const pending = router.search(errorQuery(), { requestId: "deadline" });
+    await vi.advanceTimersByTimeAsync(1799);
+    expect(probeSignal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(probeSignal?.aborted).toBe(true);
+    const result = await pending;
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result.providersUsed).toEqual(["tavily"]);
+    expect(result.attempts).toHaveLength(1);
+    expect(router.concurrency).toEqual({ active: 0, queued: 0 });
+  } finally {
+    vi.useRealTimers();
+  }
 });

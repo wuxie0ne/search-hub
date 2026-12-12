@@ -353,6 +353,7 @@ export class SearchRouter {
       ? AbortSignal.any([options.signal, timeoutSignal])
       : timeoutSignal;
 
+    let qualityRoute: ProviderRoute | undefined;
     const attempts: AttemptRecord[] = [];
     const weightedLists: WeightedResultList[] = [];
     const providersUsed: string[] = [];
@@ -565,9 +566,11 @@ export class SearchRouter {
       for (const route of candidates.slice(this.#autoMaxProviders)) {
         if (signal.aborted) break;
         const extra = countCollected() >= input.minResults;
-        if (extra && !weakEvidence()) break;
+        if (extra) {
+          if (weakEvidence()) qualityRoute = route;
+          break;
+        }
         await runRoute(route);
-        if (extra) break;
       }
     } else {
       const limit = input.strategy === "single" ? 1 : candidates.length;
@@ -628,6 +631,7 @@ export class SearchRouter {
         input,
         signal,
         enabled: this.#autoRefine,
+        ...(qualityRoute ? { qualityRoute } : {}),
         relax: inlineOps.hasBooleanOrQuotes,
         routes: candidates,
         attempts,

@@ -182,11 +182,19 @@ export async function loadPage(
     return { value: stored.page, cacheHit: false };
   } catch (cause) {
     const at = now();
+    // An authoritative denial/removal supersedes any still-fresh cached copy.
+    if (
+      cause &&
+      typeof cause === "object" &&
+      "httpStatus" in cause &&
+      [401, 403, 404, 410, 451].some((status) => status === cause.httpStatus)
+    )
+      cache.delete(key);
     const stale =
       prior && !refresh && !signal?.aborted && prior.page.url === url && isTransientFailure(cause)
         ? {
             cacheEntry: KIND,
-            page: withStaleNote(prior.page, at, cause),
+            page: withStaleNote(prior.page, at),
             ...(prior.validators ? { validators: prior.validators } : {}),
             freshUntil: at + staleTtl * 1_000
           }
@@ -227,11 +235,10 @@ const staleAge = (page: FetchedPage, at: number): string => {
   return `${Math.max(0, Math.round((at - fetchedAtMs) / 1_000))}s old`;
 };
 
-function withStaleNote(page: FetchedPage, at: number, cause: unknown): FetchedPage {
-  const message = "upstream unavailable";
+function withStaleNote(page: FetchedPage, at: number): FetchedPage {
   const note: FetchQualityNote = {
     code: STALE_NOTE,
-    message: `Served ${staleAge(page, at)} copy after upstream failure: ${message || "unknown error"}`
+    message: `Served ${staleAge(page, at)} copy after upstream failure.`
   };
   const kept = (page.qualityNotes ?? []).filter((existing) => existing.code !== STALE_NOTE);
   return { ...page, qualityNotes: [...kept, note] };
@@ -247,6 +254,5 @@ function isTransientFailure(cause: unknown): boolean {
     return code !== "busy" && TRANSIENT_CODES.has(code);
   }
   if (typeof error.httpStatus === "number") return error.httpStatus >= 500;
-  // Unstructured throwables are upstream outages, never policy errors.
-  return cause instanceof Error;
+  return false;
 }

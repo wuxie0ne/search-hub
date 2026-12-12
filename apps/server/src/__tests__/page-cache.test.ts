@@ -207,3 +207,15 @@ describe("loadPage", () => {
     expect(loader).not.toHaveBeenCalled();
   });
 });
+
+it("does not return a cached body after a refresh confirms removal", async () => {
+  const { load } = setup();
+  await load(async () => page());
+  const removed = async () => {
+    throw new FetchError("http_error", "removed", 410);
+  };
+  await expect(load(removed, undefined, { refresh: true })).rejects.toMatchObject({
+    httpStatus: 410
+  });
+  await expect(load(removed)).rejects.toMatchObject({ httpStatus: 410 });
+});

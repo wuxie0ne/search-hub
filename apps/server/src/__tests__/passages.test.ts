@@ -100,3 +100,17 @@ it("integrates with selectText pagination, section, find, and headings", () => {
   expect(missing.matches).toEqual([]);
   expect(missing.qualityNotes?.some((note) => note.code === "no_relevant_passage")).toBe(true);
 });
+
+it("keeps the actual evidence and accurate offsets in a long paragraph", () => {
+  const text = "irrelevant ".repeat(300) + " DNS timeout solution";
+  const result = selectPassages(text, "DNS timeout", { maxCharacters: 200 });
+  const match = result.matches[0]!;
+  expect(match.content).toContain("DNS timeout");
+  expect(match.content.length).toBeLessThanOrEqual(200);
+  expect(text.slice(match.offset, match.offset + match.content.length)).toBe(match.content);
+});
+it("does not collapse distinct answers with the same opening", () => {
+  const prefix = "Shared paragraph ".repeat(20);
+  const text = prefix + " option alpha\n\n" + prefix + " option beta";
+  expect(selectPassages(text, "option").matches).toHaveLength(2);
+});
