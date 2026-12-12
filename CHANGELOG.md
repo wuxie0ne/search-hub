@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Added
 
+- Select sections, tables, code blocks or links in the reading workbench and API. Discover documentation from a site's llms.txt and sitemap.xml.
+- Select an MCP tool profile and inspect recent reads in a bounded, in-memory admin panel.
+
 - `get_search_content` MCP tool and `POST /api/v1/search/content` to re-read a saved hit by `searchId` and one-based `resultIndex`, paginating from a short-lived in-process snapshot.
 - Optional merged result sets for `search_many` / `POST /api/v1/search/many` via `mergeResults` and `maxTotalResults`, with `matchedQueries` and an errors-only `searches` list.
 - Outline-first reads with `headingsOnly`, literal `find` with `contextCharacters` and `maxMatches`, line ranges for source files, text PDF page selection, and bounded GitHub Markdown views.
@@ -13,6 +16,9 @@ All notable changes to this project are documented here. The format follows Keep
 - Independent `credentials.operator_disabled` flag added by an additive migration, so an operator can pause a credential without discarding its observed health.
 
 ### Changed
+
+- Interleave merged search results and save their order for later reading. Bound concurrent upstream searches and reads, share identical in-flight searches and account for credential probes in the key pool.
+- Refine optional relevance scoring for developer errors, versioned docs and GitHub issues.
 
 - Credential status edits use the operator pause flag: status `disabled` pauses in place, any explicit status clears the pause, and explicit `active` also resets cooldown and last error.
 - Page reads check negotiated Markdown for source markup and can request the HTML representation once within the same fetch deadline. Quality notes identify which representation was used.

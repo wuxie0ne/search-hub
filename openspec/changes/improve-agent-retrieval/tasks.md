@@ -7,6 +7,6 @@
 - [x] 2.2 Documentation discovery and versions
 
 ## 3. Agent workflows
-- [ ] 3.1 Source selection and routing
-- [ ] 3.2 Trace and client profiles
-- [ ] 3.3 Documentation and regression checks
+- [x] 3.1 Source selection and routing
+- [x] 3.2 Trace and client profiles
+- [x] 3.3 Documentation and regression checks

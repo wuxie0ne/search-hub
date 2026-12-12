@@ -359,4 +359,10 @@ P95 在 9 条样本下等于最大值。Token 按结果 JSON 字符数除以 3.5
 - 批量检索按各查询名次轮流选取，合并同一 URL 的来源后截取数量，再分配摘要预算。按合并后顺序生成快照。小预算应同时检查查询覆盖与摘要字符总数。
 - 章节和表格、代码块、链接的筛选发生在本地，找不到时返回空正文与提示，避免无关内容占据上下文。UTF-16 偏移以筛选后的文本为准。
 - 本次为离线回归。未重新测量线上延迟、Token、官方命中、报错定位、中文、时效、过滤合规与稳定性，沿用上轮基线。
-- 2026-12-12 — Added process-local queues and shared in-flight searches. Documentation discovery checks two bounded indexes sequentially and returns at most 40 same-site links. Offline fixtures cover version preference, Markdown alternatives and missing indexes. No live provider measurements or weight changes.
+- 搜索和读取分别排队，相同的在途搜索共用上游请求。文档发现依次检查两个有大小限制的索引，最多返回 40 个同站链接。离线用例检查了版本优先、Markdown 链接和索引缺失。
+
+### 2026-12-12 · 开发者查询排序回归
+
+开启质量排序后，单独的错误码、带引号的错误原文、明确的 Issue 编号与版本号参与相关性判断。同标题的不同文档路径、语言与版本予以保留。官方域名不能独立证明目标版本匹配。
+
+运行 `scripts/evaluate-relevance.ts`，12 个固定离线样例中，输入顺序与重排后的 Hit@1 分别为 0.333 和 1.000，MRR 为 0.593 和 1.000，nDCG@5 为 0.629 和 0.934，official@3 为 0.583 和 1.000，dup@5 为 0.017 和 0.000。对照组是原始输入顺序，数据不能说明相对上一版本的线上提升。本次未调整 Provider 权重。

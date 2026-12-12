@@ -378,6 +378,15 @@ describe("HTTP API integration", () => {
         arguments: { searchId: merged.searchId, resultIndex: 1 }
       });
       expect(saved.structuredContent).toMatchObject({ source: "provider", content: "Body 1" });
+      const reads = container.searchService.trace.list();
+      expect(reads[0]).toMatchObject({
+        kind: "snapshot",
+        source: "provider",
+        searchId: reads[1]?.searchId
+      });
+      expect(reads[1]).toMatchObject({ kind: "search", source: "merged" });
+      expect(JSON.stringify(reads)).not.toContain(merged.searchId);
+      expect(JSON.stringify(reads)).not.toContain("first topic");
     } finally {
       await mcpClient.close();
       await mcpServer.close();

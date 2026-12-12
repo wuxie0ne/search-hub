@@ -5,13 +5,19 @@ import {
   createFetchForm,
   DEFAULT_PAGE_SIZE,
   estimateTokens,
+  extractLabel,
+  FETCH_EXTRACTS,
   formatCount,
+  isFetchExtract,
   kindLabel,
+  MAX_DISCOVERY_QUERY,
+  normalizeDiscoveryQuery,
   normalizePagesInput,
   parsePagesInput,
   qualityNoteTone,
   sanitizePreviewText,
   summarizeFetch,
+  type FetchForm,
   type FetchResponse
 } from "../src/lib/fetch-workbench";
 
@@ -209,8 +215,117 @@ describe("createFetchForm", () => {
       offset: 0,
       headingsOnly: false,
       find: "",
-      refresh: false
+      refresh: false,
+      section: "",
+      extract: "",
+      discover: false,
+      discoveryQuery: ""
     });
     expect(createFetchForm({ headingsOnly: true }).headingsOnly).toBe(true);
+  });
+});
+
+describe("extract enum and discovery query", () => {
+  it("exposes a single ordered enum of extract modes", () => {
+    expect(FETCH_EXTRACTS).toEqual(["tables", "codeBlocks", "links"]);
+  });
+
+  it("narrows extract values with a type guard", () => {
+    expect(isFetchExtract("tables")).toBe(true);
+    expect(isFetchExtract("codeBlocks")).toBe(true);
+    expect(isFetchExtract("links")).toBe(true);
+    expect(isFetchExtract("images")).toBe(false);
+    expect(isFetchExtract("")).toBe(false);
+    expect(isFetchExtract(undefined)).toBe(false);
+  });
+
+  it("labels extract modes in Chinese and passes unknown values through", () => {
+    expect(extractLabel("tables")).toBe("表格");
+    expect(extractLabel("codeBlocks")).toBe("代码块");
+    expect(extractLabel("links")).toBe("链接");
+    expect(extractLabel("custom")).toBe("custom");
+  });
+
+  it("trims and bounds the discovery query", () => {
+    expect(normalizeDiscoveryQuery("  rate limiting  ")).toBe("rate limiting");
+    expect(normalizeDiscoveryQuery("   ")).toBe("");
+    expect(normalizeDiscoveryQuery("y".repeat(500))).toHaveLength(MAX_DISCOVERY_QUERY);
+  });
+});
+
+describe("buildFetchPayload advanced options", () => {
+  it("omits every optional field by default", () => {
+    const payload = buildFetchPayload(createFetchForm({ url: "https://a.dev/x" }));
+
+    expect(payload).toEqual({
+      url: "https://a.dev/x",
+      maxCharacters: DEFAULT_PAGE_SIZE,
+      headingsOnly: false,
+      offset: 0
+    });
+    for (const key of ["section", "extract", "discover", "discoveryQuery"] as const) {
+      expect(key in payload).toBe(false);
+    }
+  });
+
+  it("sends camelCase advanced fields while keeping pagination and defaults", () => {
+    const payload = buildFetchPayload(
+      createFetchForm({
+        url: "  https://example.com/docs  ",
+        pages: "2-4",
+        offset: 900,
+        find: "  install  ",
+        refresh: true,
+        section: "  Installation  ",
+        extract: "codeBlocks",
+        discover: true,
+        discoveryQuery: "  hooks  "
+      })
+    );
+
+    expect(payload).toEqual({
+      url: "https://example.com/docs",
+      maxCharacters: DEFAULT_PAGE_SIZE,
+      headingsOnly: false,
+      pages: "2-4",
+      offset: 900,
+      find: "install",
+      refresh: true,
+      section: "Installation",
+      extract: "codeBlocks",
+      discover: true,
+      discoveryQuery: "hooks"
+    });
+  });
+
+  it("keeps the discover flag alone when the discovery query is blank", () => {
+    const payload = buildFetchPayload(
+      createFetchForm({ url: "https://a.dev", discover: true, discoveryQuery: "   " })
+    );
+
+    expect(payload.discover).toBe(true);
+    expect("discoveryQuery" in payload).toBe(false);
+  });
+
+  it("drops discoveryQuery unless discovery is enabled", () => {
+    const payload = buildFetchPayload(
+      createFetchForm({ url: "https://a.dev", discover: false, discoveryQuery: "routing" })
+    );
+
+    expect("discover" in payload).toBe(false);
+    expect("discoveryQuery" in payload).toBe(false);
+  });
+
+  it("ignores unknown extract values and blank section headings", () => {
+    const payload = buildFetchPayload(
+      createFetchForm({
+        url: "https://a.dev",
+        section: "   ",
+        extract: "images" as unknown as FetchForm["extract"]
+      })
+    );
+
+    expect("section" in payload).toBe(false);
+    expect("extract" in payload).toBe(false);
   });
 });

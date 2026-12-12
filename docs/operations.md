@@ -64,6 +64,8 @@ The supported topology is one SearchHub application container and one SQLite fil
 
 Use Overview and Request Logs for search diagnostics. For fetch diagnostics, enable `LOG_LEVEL=debug` and filter the application logs for `event=fetch`. Each entry reports the fetch latency, cache hit, and either the document kind and quality codes or the failure code. The event contains only those fields plus the log metadata and fetch status. In stdio mode the events go to stderr. Use your log collector to aggregate them by status, cache hit, or error code.
 
+Request Logs shows the latest 200 search, snapshot and fetch events. The in-memory list clears on restart. Match masked search IDs to connect saved results with later reads. A snapshot event indicates whether the provider supplied text or a page fetch was needed. The fetch event reports its own latency, cache status and outcome. These diagnostic IDs are generated locally. The list excludes queries, URLs and page contents.
+
 ## Restart and recovery
 
 Configuration, credentials, and search logs survive a restart in SQLite. Active leases, process-local rate windows, rotation cursors, circuit state, and cache entries are reset. Restore a verified SQLite backup if the database is lost or corrupted.
@@ -85,6 +87,8 @@ SQLite runs with WAL, `foreign_keys=ON`, `synchronous=NORMAL`, a five-second bus
 Run one server process per database. Daily and monthly counters survive a restart through the additive `quota_windows` table. API token windows start on first use and last 24 hours or 30 days. Provider key counters reset at midnight UTC daily or on the first of the month. RPM, concurrent leases and caches are process-local. Multiple writers can make conflicting quota decisions.
 
 Page and search caches each use a 32 MiB estimated LRU budget. Concurrent page reads share a loader. Cancelling the last reader aborts the load. PDF extraction permits one worker and four queued jobs per process. The worker has a 128 MiB old-generation heap limit and runs within the request timeout. These limits do not cap total process RSS.
+
+Two process-wide queues bound expensive work: `SEARCH_CONCURRENCY` (default `6`) limits concurrent upstream searches and `FETCH_CONCURRENCY` (default `4`) limits concurrent page fetches. Each queue holds at most 32 waiting jobs, so burst load cannot grow memory without bound. These values are process-local and are not shared between instances. MCP `search_many` and `fetch_many` calls use the same queues, so one large batch cannot exceed the process limits.
 
 Local HTML extraction is the default. If direct extraction yields very little text, the server can POST `{"url":"<final public URL>"}` to two optional HTTPS processors in order.
 

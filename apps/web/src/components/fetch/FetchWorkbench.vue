@@ -8,6 +8,9 @@ import {
   buildFetchPayload,
   clampPageSize,
   createFetchForm,
+  extractLabel,
+  FETCH_EXTRACTS,
+  isFetchExtract,
   normalizePagesInput,
   type FetchForm,
   type FetchResponse
@@ -25,6 +28,14 @@ const activePageSize = ref(form.value.maxCharacters);
 const activeFind = ref("");
 const loading = ref(false);
 const errorMessage = ref("");
+const showAdvanced = ref(false);
+
+const extractChoice = computed({
+  get: () => form.value.extract,
+  set: (value: string) => {
+    form.value = { ...form.value, extract: isFetchExtract(value) ? value : "" };
+  }
+});
 
 const pagesError = computed(
   () => form.value.pages.trim() !== "" && normalizePagesInput(form.value.pages) === null
@@ -89,6 +100,7 @@ function reset() {
   result.value = null;
   errorMessage.value = "";
   activeFind.value = "";
+  showAdvanced.value = false;
 }
 </script>
 
@@ -177,6 +189,53 @@ function reset() {
         </div>
       </div>
 
+      <div
+        v-if="showAdvanced"
+        class="grid grid-cols-1 gap-2.5 border-t pt-2.5 sm:grid-cols-2 xl:grid-cols-4"
+      >
+        <div>
+          <label class="mb-1 block text-[11.5px] font-medium" style="color: var(--ink-secondary)">
+            章节标题
+          </label>
+          <input
+            v-model="form.section"
+            maxlength="300"
+            class="field field-sm"
+            placeholder="仅保留匹配的章节，如 Installation"
+          />
+        </div>
+        <div>
+          <label class="mb-1 block text-[11.5px] font-medium" style="color: var(--ink-secondary)">
+            提取内容
+          </label>
+          <select v-model="extractChoice" class="field field-sm">
+            <option value="">不提取，返回正文</option>
+            <option v-for="extract in FETCH_EXTRACTS" :key="extract" :value="extract">
+              {{ extractLabel(extract) }} ({{ extract }})
+            </option>
+          </select>
+        </div>
+        <div>
+          <label
+            class="mb-1 flex cursor-pointer items-center gap-1.5 text-[11.5px] font-medium"
+            style="color: var(--ink-secondary)"
+          >
+            <input v-model="form.discover" type="checkbox" class="accent-[var(--accent)]" />
+            文档发现
+          </label>
+          <input
+            v-model="form.discoveryQuery"
+            maxlength="300"
+            class="field field-sm"
+            :disabled="!form.discover"
+            placeholder="输入主题或版本号（可选）"
+          />
+        </div>
+        <div class="flex items-end text-[10.5px]" style="color: var(--muted)">
+          文档发现会列出本站索引中的链接。要读正文，请关闭文档发现并粘贴目标链接。
+        </div>
+      </div>
+
       <div class="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5">
         <div class="flex flex-wrap items-center gap-4">
           <label
@@ -193,6 +252,19 @@ function reset() {
             <input v-model="form.refresh" type="checkbox" class="accent-[var(--accent)]" />
             绕过缓存 (refresh)
           </label>
+          <button
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-1.5 text-[12px]"
+            style="color: var(--ink-secondary)"
+            :aria-expanded="showAdvanced"
+            @click="showAdvanced = !showAdvanced"
+          >
+            <AppIcon name="sliders" :size="13" />
+            高级选项
+            <span class="text-[11px]" style="color: var(--muted)">
+              {{ showAdvanced ? "收起" : "展开" }}
+            </span>
+          </button>
         </div>
         <div class="flex flex-wrap items-center gap-1.5">
           <span class="text-[11px] mr-1" style="color: var(--muted)">示例:</span>

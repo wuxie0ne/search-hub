@@ -197,7 +197,7 @@ export function createMcpServer(
     {
       title: "Search the web",
       description:
-        "Search configured providers. strategy=auto hedges/falls back; parallel fuses sources. Filters are best-effort unless strictFilters=true; check ignoredFilters. Failures return structured attempts/skippedByFilters diagnostics; fall back to fetch_url/fetch_many.",
+        "Search configured providers. strategy=auto hedges/falls back; parallel fuses sources. Filters are best-effort unless strictFilters=true; check ignoredFilters. Failures return structured attempts/skippedByFilters diagnostics; use fetch_url for a known source.",
       inputSchema: {
         query: z.string().trim().min(1).max(2_000),
         strategy: SearchStrategySchema.default("auto"),
@@ -244,7 +244,7 @@ export function createMcpServer(
       {
         title: "Search multiple queries",
         description:
-          "Run 1-5 independent searches concurrently with a hard shared snippet budget (ellipses counted) split fairly across queries. Optional maxTotalContentChars bounds included page content. mergeResults dedupes URLs across queries, adds matchedQueries, and keeps per-query errors in searches.",
+          "Run 1-5 independent searches concurrently with a hard shared snippet budget (ellipses counted) split fairly across queries. Optional maxTotalContentChars bounds included page content. mergeResults dedupes URLs across queries, returns a shared searchId and matchedQueries, and keeps per-query errors in searches.",
         inputSchema: {
           queries: z.array(z.string().trim().min(1).max(2_000)).min(1).max(5),
           strategy: SearchStrategySchema.default("auto"),

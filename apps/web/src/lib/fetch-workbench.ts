@@ -42,6 +42,32 @@ export interface FetchResponse {
   latencyMs?: number;
 }
 
+/** Single-select structural extraction mode for `fetch_url`. */
+export const FETCH_EXTRACTS = ["tables", "codeBlocks", "links"] as const;
+export type FetchExtract = (typeof FETCH_EXTRACTS)[number];
+export type FetchExtractChoice = FetchExtract | "";
+
+const EXTRACT_LABELS: Record<FetchExtract, string> = {
+  tables: "表格",
+  codeBlocks: "代码块",
+  links: "链接"
+};
+
+export function isFetchExtract(value: unknown): value is FetchExtract {
+  return typeof value === "string" && (FETCH_EXTRACTS as readonly string[]).includes(value);
+}
+
+export function extractLabel(value: string): string {
+  return isFetchExtract(value) ? EXTRACT_LABELS[value] : value;
+}
+
+export const MAX_DISCOVERY_QUERY = 300;
+
+/** Trim and bound the optional documentation-discovery query (dropped when discovery is off). */
+export function normalizeDiscoveryQuery(input: string): string {
+  return input.trim().slice(0, MAX_DISCOVERY_QUERY);
+}
+
 export interface FetchRequestPayload {
   url: string;
   maxCharacters: number;
@@ -50,6 +76,10 @@ export interface FetchRequestPayload {
   pages?: string;
   find?: string;
   refresh?: boolean;
+  section?: string;
+  extract?: FetchExtract;
+  discover?: boolean;
+  discoveryQuery?: string;
 }
 
 export interface FetchForm {
@@ -60,6 +90,10 @@ export interface FetchForm {
   headingsOnly: boolean;
   find: string;
   refresh: boolean;
+  section: string;
+  extract: FetchExtractChoice;
+  discover: boolean;
+  discoveryQuery: string;
 }
 
 export const MIN_PAGE_SIZE = 200;
@@ -75,6 +109,10 @@ export function createFetchForm(overrides: Partial<FetchForm> = {}): FetchForm {
     headingsOnly: false,
     find: "",
     refresh: false,
+    section: "",
+    extract: "",
+    discover: false,
+    discoveryQuery: "",
     ...overrides
   };
 }
@@ -118,6 +156,14 @@ export function buildFetchPayload(form: FetchForm): FetchRequestPayload {
   const find = form.find.trim();
   if (find) payload.find = find;
   if (form.refresh) payload.refresh = true;
+  const section = form.section.trim();
+  if (section) payload.section = section;
+  if (isFetchExtract(form.extract)) payload.extract = form.extract;
+  if (form.discover) {
+    payload.discover = true;
+    const discoveryQuery = normalizeDiscoveryQuery(form.discoveryQuery);
+    if (discoveryQuery) payload.discoveryQuery = discoveryQuery;
+  }
   return payload;
 }
 

@@ -1,3 +1,4 @@
+import { ReadTrace } from "./read-trace.js";
 import { createHash, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { Logger } from "pino";
@@ -99,6 +100,7 @@ export function summarizeProviderStatus(items: readonly ProviderStatusItem[]): {
 }
 
 export class SearchService {
+  readonly trace = new ReadTrace();
   readonly #readLimit: WorkLimit;
   readonly #snapshots = new SearchSnapshots();
   readonly #router: SearchRouter;
@@ -149,7 +151,16 @@ export class SearchService {
   }
 
   saveResults(results: readonly SearchResult[], access: SearchAccess): string {
-    return this.#snapshots.create(results, access);
+    const searchId = this.#snapshots.create(results, access);
+    this.trace.add({
+      kind: "search",
+      requestId: randomUUID(),
+      searchId,
+      status: "success",
+      source: "merged",
+      latencyMs: 0
+    });
+    return searchId;
   }
 
   async search(
@@ -188,15 +199,31 @@ export class SearchService {
         errorCode: null
       });
 
+      const searchId = this.#snapshots.create(result.results, access);
+      this.trace.add({
+        kind: "search",
+        requestId: randomUUID(),
+        searchId,
+        status,
+        latencyMs: result.latencyMs,
+        cacheHit: result.cacheHit
+      });
       return {
         requestId,
         status,
         ...result,
-        searchId: this.saveResults(result.results, access)
+        searchId
       };
     } catch (error) {
       const latencyMs = Math.round(performance.now() - startedAt);
       const errorCode = error instanceof RouterError ? error.code : "search_failed";
+      this.trace.add({
+        kind: "search",
+        requestId: randomUUID(),
+        status: "error",
+        latencyMs,
+        errorCode
+      });
       const attemptsJson =
         error instanceof RouterError && error.details?.attempts ? [...error.details.attempts] : [];
       await this.#writeLog({
@@ -219,10 +246,30 @@ export class SearchService {
 
   async getSearchContent(input: SearchContentRequest, access: SearchAccess, signal?: AbortSignal) {
     const item = this.#snapshots.get(input.searchId, input.resultIndex, access);
-    if (!item) return null;
+    const requestId = randomUUID();
+    if (!item) {
+      this.trace.add({ kind: "snapshot", requestId, status: "miss", latencyMs: 0 });
+      return null;
+    }
+    this.trace.add({
+      kind: "snapshot",
+      requestId,
+      searchId: input.searchId,
+      status: "success",
+      source: item.content ? "provider" : "fetch",
+      latencyMs: 0
+    });
     if (!item.content)
       return {
-        ...(await this.fetch(item.url, input.maxCharacters, signal, input.offset)),
+        ...(await this.fetch(
+          item.url,
+          input.maxCharacters,
+          signal,
+          input.offset,
+          false,
+          {},
+          { requestId, searchId: input.searchId }
+        )),
         source: "fetch"
       };
     const offset = Math.min(input.offset, item.content.length);
@@ -246,7 +293,8 @@ export class SearchService {
     signal?: AbortSignal,
     offset = 0,
     headingsOnly = false,
-    options: Partial<FetchRequest> = {}
+    options: Partial<FetchRequest> = {},
+    context: { requestId: string; searchId?: string } = { requestId: randomUUID() }
   ): Promise<FetchResponse> {
     const startedAt = performance.now();
     const key = options.discover
@@ -286,6 +334,14 @@ export class SearchService {
         cause instanceof BusyError
           ? new FetchError("fetch_busy", "Page queue full. Retry soon.", 429)
           : cause;
+      this.trace.add({
+        ...context,
+        kind: "fetch",
+        status: "error",
+        cacheHit,
+        errorCode: error instanceof FetchError ? error.code : "fetch_failed",
+        latencyMs: Math.round(performance.now() - startedAt)
+      });
       this.#logger?.debug({
         event: "fetch",
         status: "error",
@@ -295,6 +351,14 @@ export class SearchService {
       });
       throw error;
     }
+    this.trace.add({
+      ...context,
+      kind: "fetch",
+      status: "success",
+      cacheHit,
+      source: options.discover ? "discovery" : cached.kind,
+      latencyMs: Math.round(performance.now() - startedAt)
+    });
     this.#logger?.debug({
       event: "fetch",
       status: "success",

@@ -12,26 +12,38 @@ The HTTP transport validates Origin, Host/Origin rebinding settings, body size, 
 
 ## Tools
 
-| Tool                  | Use                                           | Scope                          | Upstream effect                         |
-| --------------------- | --------------------------------------------- | ------------------------------ | --------------------------------------- |
-| `search_web`          | One unified search                            | `search:read`                  | May consume provider quota              |
-| `search_many`         | 1-5 independent directions                    | `search:read`                  | May consume quota for each query        |
-| `get_search_content`  | Read a saved hit by index                     | `search:read` and `fetch:read` | May fetch the original URL              |
-| `fetch_url`           | Read a public source or its outline           | `fetch:read`                   | The fetch cache can satisfy the request |
-| `fetch_many`          | Read 1–10 public sources concurrently         | `fetch:read`                   | Up to five concurrent fetches           |
-| `get_capabilities`    | Discover types, filters, providers, limits    | `providers:read`               | No upstream call                        |
-| `get_provider_status` | Sanitized health, latency, quota availability | `providers:read`               | No upstream call                        |
+| Tool                  | Use                                                    | Scope                          | Upstream effect                         |
+| --------------------- | ------------------------------------------------------ | ------------------------------ | --------------------------------------- |
+| `search_web`          | One unified search                                     | `search:read`                  | May consume provider quota              |
+| `search_many`         | 1-5 independent directions                             | `search:read`                  | May consume quota for each query        |
+| `get_search_content`  | Read a saved hit by 1-based index (up to 100)          | `search:read` and `fetch:read` | May fetch the original URL              |
+| `fetch_url`           | Read a source, outline, section, extract, or discovery | `fetch:read`                   | The fetch cache can satisfy the request |
+| `fetch_many`          | Read 1–10 public sources concurrently                  | `fetch:read`                   | Up to five concurrent fetches           |
+| `get_capabilities`    | Discover types, filters, providers, limits             | `providers:read`               | No upstream call                        |
+| `get_provider_status` | Sanitized health, latency, quota availability          | `providers:read`               | No upstream call                        |
+
+### Tool profiles
+
+`MCP_TOOL_PROFILE=full` is the default and registers all seven tools. `standard` registers `search_web`, `search_many`, `get_search_content`, `fetch_url`, and `fetch_many`; it omits `get_provider_status` and `get_capabilities`. `minimal` registers only `search_web` and `fetch_url`. Profiles are chosen at startup and apply to every MCP session. Agents must condition their workflow on the tools actually advertised in the current session and must not call an unadvertised tool. With `standard` or `minimal`, skip capability/status preflight and search directly; with `minimal`, use `search_web` for discovery and `fetch_url` to verify primary sources.
 
 ## Reuse a search
 
 Pass the returned `searchId` and a one-based `resultIndex` to `get_search_content` or `POST /api/v1/search/content`. Saved provider content can be shorter than the original page. If no content was saved, SearchHub fetches the public URL. Use `offset` and `maxCharacters` to paginate. A read costs one quota unit. The process retains snapshots for up to 15 minutes, 500 entries or 8 MiB. Use the same token and retain access to all contributing providers. Search again after expiry or restart.
 
-For `search_many` and `POST /api/v1/search/many`, set `mergeResults` and optionally `maxTotalResults` to receive a combined `results` list with `matchedQueries`. The `searches` list then contains errors only. The default grouped format keeps individual search IDs. The 8,000-character shared snippet budget counts ellipses. Use `maxTotalContentChars` separately when requesting content.
+For `search_many` and `POST /api/v1/search/many`, set `mergeResults` and optionally `maxTotalResults` to receive a combined `results` list with `matchedQueries`. The merged response keeps the baseline `results`, `searches`, and `budget` fields; `searches` then contains errors only. It also returns a top-level `searchId` for the merged ordering, so `get_search_content` can read a merged row by its 1-based index (up to 100). The default grouped format keeps individual search IDs. The 8,000-character shared snippet budget counts ellipses. Use `maxTotalContentChars` separately when requesting content.
 
 ## Read a section of a long page
 
 1. Call `fetch_url` with `{ "url": "<public URL>", "headingsOnly": true }`. The response has empty `content` and returns up to 50 Markdown `#` headings in `headings`, subject to a 4,000-character serialized outline budget. Check `headingsTruncated` for omitted entries.
 2. Call `fetch_url` with the same URL and the chosen heading's `offset`. Offsets use UTF-16 code units in the full Markdown. Use `maxCharacters` to limit the returned text and `nextOffset` to continue.
+
+Alternatively, pass `section` as heading text to return that section without a separate outline call. Matching is case-insensitive against Markdown headings and returns the first match through the next heading of the same or higher level. The response keeps the usual `offset`, `nextOffset`, and `totalLength` pagination fields.
+
+`extract` limits the returned Markdown to one structural kind: `tables`, `codeBlocks`, or `links`. Use it to pull a data table, runnable snippets, or outbound references without spending context on prose.
+
+## Discover same-site links
+
+Call `fetch_url` with `{ "url": "<site or docs root>", "discover": true, "discoveryQuery": "<what you need>" }` to rank relevant pages on the same site. Discovery also considers `/llms.txt` and `/sitemap.xml` when present, returns up to 40 links, and does not crawl page bodies. Use it to choose authoritative subpages, then read them with `fetch_url` or `fetch_many`. Without `discoveryQuery`, links are ranked structurally; with it, ranking uses query relevance.
 
 `POST /api/v1/fetch` accepts the same parameters. Check `qualityNotes` for extraction warnings and `hint` for recovery guidance. An arXiv PDF error can include `alternates` for an HTML full-text candidate and an abstract.
 
@@ -43,7 +55,7 @@ Text PDFs up to 2 MiB are read locally. Use `pages: "2-5"` or a single page numb
 
 ## Registered surface
 
-The server registers the seven tools above and `SERVER_INSTRUCTIONS`. It does not currently expose MCP prompts or resources.
+With the default `full` profile the server registers the seven tools above and `SERVER_INSTRUCTIONS`. `standard` and `minimal` register the reduced sets described under Tool profiles. The server does not expose MCP prompts or resources.
 
 ## Codex
 

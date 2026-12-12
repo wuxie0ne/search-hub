@@ -130,13 +130,22 @@ function exactErrorSignal(profile: DeveloperQueryProfile, text: string): number 
   return best;
 }
 
-function versionSignal(profile: DeveloperQueryProfile, text: string): number {
+function versionSignal(
+  profile: DeveloperQueryProfile,
+  text: string,
+  title: string,
+  path: string,
+  official: boolean
+): number {
   if (profile.versions.length === 0) return 0;
   let best = 0;
   for (const version of profile.versions) {
-    if (wordMatch(text, version)) return 1;
+    if (wordMatch(title, version)) best = Math.max(best, official ? 1 : 0.95);
+    else if (wordMatch(path, version)) best = Math.max(best, official ? 0.98 : 0.9);
+    else if (wordMatch(text, version)) best = Math.max(best, official ? 0.92 : 0.8);
     const major = version.split(".")[0];
-    if (major && wordMatch(text, major)) best = Math.max(best, 0.7);
+    if (major && wordMatch(title, major)) best = Math.max(best, official ? 0.82 : 0.75);
+    else if (major && wordMatch(text, major)) best = Math.max(best, official ? 0.7 : 0.62);
   }
   if (best === 0 && /\bv?\d+\.\d+(?:\.\d+)?\b/.test(text)) best = 0.25;
   return best;
@@ -157,8 +166,24 @@ function docsSignal(host: string, path: string, title: string, official: boolean
   return 0;
 }
 
-function issueSignal(host: string, path: string, title: string, text: string): number {
-  if (host === "github.com" && /\/(?:issues|discussions)\/\d+/.test(path)) return 1;
+function issueSignal(
+  profile: DeveloperQueryProfile,
+  host: string,
+  path: string,
+  title: string,
+  text: string,
+  exactError: number
+): number {
+  const githubIssue = /^\/[^/]+\/[^/]+\/(?:issues|discussions)\/(\d+)(?:\/|$)/.exec(path);
+  if (host === "github.com" && githubIssue) {
+    const number = githubIssue[1] ?? "";
+    const exactNumber = number.length > 0 && profile.issueNumbers.includes(number);
+    let score = exactNumber ? 1 : exactError >= 0.75 ? 0.94 : 0.74;
+    if (profile.versions.some((version) => wordMatch(text, version))) {
+      score = Math.min(1, score + 0.04);
+    }
+    return score;
+  }
   if (host === "stackoverflow.com" || host.endsWith(".stackexchange.com")) return 0.95;
   if (
     /\b(?:issue|bug|regression|workaround)\b/i.test(title) &&
@@ -169,18 +194,29 @@ function issueSignal(host: string, path: string, title: string, text: string): n
   return 0;
 }
 
-function releaseSignal(host: string, path: string, title: string, text: string): number {
-  if (host === "github.com" && /\/releases(?:\/|$)/i.test(path)) return 1;
-  if (/(?:^|\/)(?:releases?|changelog|whats-new|what-s-new)(?:\/|$)/i.test(path)) return 0.95;
+function releaseSignal(
+  host: string,
+  path: string,
+  title: string,
+  text: string,
+  official: boolean,
+  version: number
+): number {
+  let best = 0;
+  if (host === "github.com" && /\/releases(?:\/|$)/i.test(path)) best = 1;
+  else if (/(?:^|\/)(?:releases?|changelog|whats-new|what-s-new)(?:\/|$)/i.test(path)) {
+    best = 0.95;
+  }
   if (
     /\b(?:release notes?|changelog|what'?s new|breaking changes|migration guide)\b/i.test(title)
   ) {
-    return 0.9;
+    best = Math.max(best, 0.9);
   }
   if (/\bv?\d+\.\d+(?:\.\d+)?\b/.test(text)) {
-    return /\b(?:released?|version|upgrade)\b/i.test(text) ? 0.6 : 0;
+    best = Math.max(best, /\b(?:released?|version|upgrade)\b/i.test(text) ? 0.6 : 0);
   }
-  return 0;
+  if (official && version >= 0.85) best = Math.max(best, 1);
+  return best;
 }
 
 function consensusSignal(result: SearchResult): number {
@@ -197,13 +233,16 @@ function scoreOne(profile: DeveloperQueryProfile, result: SearchResult): Relevan
   const host = hostOf(result.url);
   const path = pathOf(result.url);
   const quality = domainQuality(result.url);
+  const official = quality >= 0.9;
   const coverage = coverageSignal(profile.tokens, title, body, urlText);
   const exactError =
     profile.wantsIssue || profile.intent === "error_debug" ? exactErrorSignal(profile, text) : 0;
-  const version = versionSignal(profile, text);
-  const docs = profile.wantsDocs ? docsSignal(host, path, title, quality >= 0.9) : 0;
-  const issue = profile.wantsIssue ? issueSignal(host, path, title, text) : 0;
-  const release = profile.wantsRelease ? releaseSignal(host, path, title, text) : 0;
+  const version = versionSignal(profile, text, title, path, official);
+  const docs = profile.wantsDocs ? docsSignal(host, path, title, official) : 0;
+  const issue = profile.wantsIssue ? issueSignal(profile, host, path, title, text, exactError) : 0;
+  const release = profile.wantsRelease
+    ? releaseSignal(host, path, title, text, official, version)
+    : 0;
   const consensus = consensusSignal(result);
   const weights = WEIGHTS[profile.intent];
   const score =
@@ -239,14 +278,41 @@ export function scoreResults(query: string, results: readonly SearchResult[]): S
   }));
 }
 
-function nearDuplicateKey(result: SearchResult): string {
-  const host = hostOf(result.url);
-  const title = result.title
+function titleFingerprint(title: string): string {
+  return title
     .toLowerCase()
+    .replace(/&[a-z]+;|&#\d+;/g, " ")
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
     .trim()
-    .slice(0, 80);
-  return title ? `${host}|${title}` : "";
+    .slice(0, 160);
+}
+
+/** Lowercase path plus significant query identity, keeping versions, locales, and issue numbers distinct. */
+function pathIdentity(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const path =
+      parsed.pathname
+        .toLowerCase()
+        .replace(/\/{2,}/g, "/")
+        .replace(/\/+$/, "") || "/";
+    const query = [...parsed.searchParams.entries()]
+      .map(([key, value]) => `${key.toLowerCase()}=${value}`)
+      .sort()
+      .join("&");
+    return query ? `${path}?${query}` : path;
+  } catch {
+    return url.toLowerCase();
+  }
+}
+
+function nearDuplicateKey(result: SearchResult): string {
+  const host = hostOf(result.url);
+  const title = titleFingerprint(result.title);
+  if (!host || !title) return "";
+  const urlText = (result.normalizedUrl || result.url).toLowerCase();
+  if (title === urlText) return "";
+  return `${host}|${pathIdentity(result.normalizedUrl || result.url)}|${title}`;
 }
 
 function dedupe(scored: readonly ScoredResult[]): ScoredResult[] {
@@ -296,17 +362,21 @@ export function rerank(query: string, results: readonly SearchResult[]): SearchR
     if (!host) continue;
     const seen = hostCounts.get(host) ?? 0;
     hostCounts.set(host, seen + 1);
-    if (seen > 0) {
-      const penalty = seen === 1 ? 0.86 : 0.7;
-      unique[index] = {
-        ...item,
-        signals: {
-          ...item.signals,
-          duplicate: clamp01(seen * 0.5),
-          score: Number((item.signals.score * penalty).toFixed(6))
-        }
-      };
-    }
+    if (seen === 0) continue;
+    const strongEvidence =
+      item.signals.exactError >= 0.75 ||
+      (item.signals.version >= 0.85 && item.signals.domainQuality >= 0.9) ||
+      (item.signals.issue >= 0.9 && item.signals.domainQuality >= 0.85);
+    if (strongEvidence) continue;
+    const penalty = seen === 1 ? 0.86 : 0.7;
+    unique[index] = {
+      ...item,
+      signals: {
+        ...item.signals,
+        duplicate: clamp01(seen * 0.5),
+        score: Number((item.signals.score * penalty).toFixed(6))
+      }
+    };
   }
 
   return unique

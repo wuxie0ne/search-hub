@@ -6,11 +6,11 @@ SearchHub is a self-hosted AI search gateway and MCP server. It exposes one unif
 
 - **Pragmatic TypeScript monolith** on Node.js 24 (`apps/server` + `apps/web`), with `mise` pinning Node.js (`24.22.3`) and `pnpm` (`12.28.0`).
 - **Hono REST + Admin API and official `@modelcontextprotocol/sdk` server** supporting Streamable HTTP (`/mcp`, Bearer authentication + session isolation) and `stdio` transport.
-- **Seven MCP tools** with context-aware response budgets and paginated page reading:
+- **Seven MCP tools by default** (set `MCP_TOOL_PROFILE=standard` for five or `minimal` for two) with context-aware response budgets and paginated page reading:
   - `search_web` (defaults: `maxResults: 5`, `maxSnippetChars: 700`)
-  - `search_many` (up to 5 queries, defaults: `maxSnippetChars: 500`, `maxTotalSnippetChars: 8000`)
+  - `search_many` (up to 5 queries, optional `mergeResults` with a shared `searchId`, defaults: `maxSnippetChars: 500`, `maxTotalSnippetChars: 8000`)
   - `get_search_content` (read a numbered result from a short-lived search snapshot)
-  - `fetch_url` (public page reading with `contentType`, `kind`, `qualityNotes`, pagination via `offset` / `totalLength` / `nextOffset`, and an optional `headingsOnly` outline)
+  - `fetch_url` (public page reading with `contentType`, `kind`, `qualityNotes`, pagination via `offset` / `totalLength` / `nextOffset`, `headingsOnly`, `section`, `extract`, and same-site documentation discovery via `discover`)
   - `fetch_many` (up to 10 URLs, concurrency cap 5, default `maxTotalCharacters: 16000`)
   - `get_capabilities`, `get_provider_status`
 - **13 curated providers**: `keenable`, `parallel`, `exa`, `tavily`, `linkup`, `serper`, `brave`, `bocha`, `zhipu`, `metaso`, `searxng`, `anysearch`, and `duckduckgo`. Six providers (`keenable`, `parallel`, `exa`, `searxng`, `anysearch`, `duckduckgo`) declare `credentialMode: "optional"`, supporting keyless/anonymous execution, standalone anonymous testing, and automatic keyed-to-anonymous fallback with mode-specific `anonymousSupportedFilters`.

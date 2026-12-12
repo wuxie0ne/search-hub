@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { request } from "@/api";
+import ReadTrace from "@/components/ReadTrace.vue";
 import AppIcon from "@/components/AppIcon.vue";
 import StatusBadge from "@/components/StatusBadge.vue";
 import UiDrawer from "@/components/ui/UiDrawer.vue";
@@ -199,4 +200,5 @@ onMounted(load);
       </div>
     </div>
   </UiDrawer>
+  <ReadTrace class="mt-4" />
 </template>

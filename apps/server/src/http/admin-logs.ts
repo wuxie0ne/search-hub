@@ -121,6 +121,11 @@ export function createAdminLogsAndSettingsRoutes(container: AppContainer): Hono<
     });
   });
 
+  app.get("/logs/reads", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({ reads: container.searchService.trace.list() });
+  });
+
   app.get("/logs", async (c) => {
     const rawLimit = Number(c.req.query("limit") ?? "50");
     const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.trunc(rawLimit))) : 50;
