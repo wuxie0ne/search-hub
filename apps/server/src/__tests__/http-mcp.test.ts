@@ -10,7 +10,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createContainer, type AppContainer } from "../app/container.js";
 import type { AppConfig } from "../config.js";
-import { openDatabase, providers } from "../db/index.js";
+import { openDatabase, credentials, providers } from "../db/index.js";
 import { createApp } from "../http/app.js";
 import { createLogger } from "../logger.js";
 import { createMcpServer } from "../mcp/server.js";
@@ -83,6 +83,107 @@ describe("HTTP API integration", () => {
       body: JSON.stringify({ alias: "main", secret: "tvly-test-key" })
     });
     expect(credRes.status).toBe(201);
+
+    const credId = ((await credRes.json()) as { credential: { id: string } }).credential.id;
+    const setState = async (status: string) => {
+      const response = await app.request("/api/admin/v1/credentials/" + credId, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ status })
+      });
+      expect(response.status).toBe(200);
+    };
+    await setState("invalid");
+    await setState("disabled");
+    await container.keyPool.recordSuccess(credId);
+    expect((await container.keyPool.inspect("tavily")).credentials[0]).toMatchObject({
+      healthStatus: "invalid",
+      operatorStatus: "disabled",
+      effectiveStatus: "disabled",
+      available: false
+    });
+    expect(await container.keyPool.acquire("tavily")).toBeNull();
+    await setState("active");
+
+    // Operator switch is independent of health; omitted tuning fields stay untouched
+    const tuneRes = await app.request("/api/admin/v1/credentials/" + credId, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        weight: 5,
+        rpmLimit: 7,
+        maxConcurrency: 3,
+        dailyQuota: 10,
+        monthlyQuota: 20
+      })
+    });
+    expect(tuneRes.status).toBe(200);
+
+    const patchCredential = async (body: Record<string, unknown>) => {
+      const response = await app.request("/api/admin/v1/credentials/" + credId, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify(body)
+      });
+      expect(response.status).toBe(200);
+      return (await container.db.query.credentials.findFirst({
+        where: eq(credentials.id, credId)
+      }))!;
+    };
+
+    const disabledRow = await patchCredential({ operatorDisabled: true });
+    expect(disabledRow).toMatchObject({
+      operatorDisabled: true,
+      status: "active",
+      weight: 5,
+      rpmLimit: 7,
+      maxConcurrency: 3,
+      dailyQuota: 10,
+      monthlyQuota: 20
+    });
+    expect((await container.keyPool.inspect("tavily")).credentials[0]).toMatchObject({
+      operatorStatus: "disabled",
+      healthStatus: "active",
+      effectiveStatus: "disabled",
+      available: false
+    });
+
+    // Resuming keeps the recorded health instead of rewriting it
+    await setState("invalid");
+    const resumedRow = await patchCredential({ operatorDisabled: false });
+    expect(resumedRow).toMatchObject({
+      operatorDisabled: false,
+      status: "invalid",
+      weight: 5,
+      rpmLimit: 7,
+      maxConcurrency: 3,
+      dailyQuota: 10,
+      monthlyQuota: 20
+    });
+
+    // Explicit active reset is the separate action that clears retained health
+    const resetRow = await patchCredential({ operatorDisabled: false, status: "active" });
+    expect(resetRow).toMatchObject({ operatorDisabled: false, status: "active" });
+    expect(resetRow.cooldownUntil).toBeNull();
+    expect((await container.keyPool.inspect("tavily")).credentials[0]).toMatchObject({
+      operatorStatus: "enabled",
+      healthStatus: "active",
+      effectiveStatus: "active",
+      available: true
+    });
+
+    // Legacy status="disabled" rows resolve to operator-disabled and can resume
+    await container.db
+      .update(credentials)
+      .set({ status: "disabled", operatorDisabled: false })
+      .where(eq(credentials.id, credId));
+    expect((await container.keyPool.inspect("tavily")).credentials[0]).toMatchObject({
+      operatorStatus: "disabled",
+      effectiveStatus: "disabled",
+      available: false
+    });
+    const legacyResumedRow = await patchCredential({ operatorDisabled: false });
+    expect(legacyResumedRow).toMatchObject({ operatorDisabled: false, status: "active" });
 
     // Create an API token without search access
     const tokRes = await app.request("/api/admin/v1/tokens", {

@@ -21,6 +21,10 @@ Outbound web reads use the server's public URL and network checks. Set `TRUSTED_
 - Keep unverified adapters at `simulated` until their protected live-verification record exists. Credential-free verification is valid for providers with a working keyless mode.
 - Confirm free space for `data/searchhub.db`, its WAL file, and retained backups.
 
+## Credential pause and status
+
+`credentials.operator_disabled` is an operator intent flag kept separate from observed health. Setting a credential's status to `disabled` in the console or API sets the flag and excludes the credential from routing while preserving its `cooldown`, `exhausted` or `invalid` status, counters, and last error. Setting any explicit status clears the pause; explicit `active` also clears `cooldownUntil` and `lastError` so the credential starts clean. Use the pause flag to take a credential out of service temporarily without losing diagnostic state.
+
 ## Backups
 
 Create a consistent SQLite backup while SearchHub is running:
@@ -71,6 +75,8 @@ Configuration, credentials, and search logs survive a restart in SQLite. Active 
 3. Build or pull the new image and run migrations in the single startup container.
 4. Verify readiness and a mock or low-cost provider query according to credentials available.
 5. Roll back by restoring the database backup if a migration is destructive; do not manually edit applied migration rows.
+
+The `operator_disabled` credential column is additive and is created automatically at startup. Back up SQLite before upgrading: older releases ignore the unknown column and would treat paused credentials as active after a downgrade. Restore the backup or re-disable those credentials when rolling back.
 
 SQLite runs with WAL, `foreign_keys=ON`, `synchronous=NORMAL`, a five-second busy timeout, and owner-only `0600` files. Back up the complete database with the provided script rather than copying a live database file directly.
 

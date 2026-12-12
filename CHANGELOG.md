@@ -4,8 +4,17 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## [Unreleased]
 
+### Added
+
+- `get_search_content` MCP tool and `POST /api/v1/search/content` to re-read a saved hit by `searchId` and one-based `resultIndex`, paginating from a short-lived in-process snapshot.
+- Optional merged result sets for `search_many` / `POST /api/v1/search/many` via `mergeResults` and `maxTotalResults`, with `matchedQueries` and an errors-only `searches` list.
+- Outline-first reads with `headingsOnly`, literal `find` with `contextCharacters` and `maxMatches`, line ranges for source files, text PDF page selection, and bounded GitHub Markdown views.
+- Optional `SEARCHHUB_EXTRACT_ENDPOINT` and `SEARCHHUB_RENDER_ENDPOINT` processors that receive only the final public URL, plus opt-in `qualityRouting` relevance scoring for Auto and Parallel searches.
+- Independent `credentials.operator_disabled` flag added by an additive migration, so an operator can pause a credential without discarding its observed health.
+
 ### Changed
 
+- Credential status edits use the operator pause flag: status `disabled` pauses in place, any explicit status clears the pause, and explicit `active` also resets cooldown and last error.
 - Page reads check negotiated Markdown for source markup and can request the HTML representation once within the same fetch deadline. Quality notes identify which representation was used.
 
 ## [0.2.0] - 2026-12-05

@@ -44,6 +44,8 @@ interface CredentialItem {
   dailyQuota: number | null;
   monthlyQuota: number | null;
   effectiveStatus: CredentialItem["status"];
+  healthStatus: Exclude<CredentialItem["status"], "disabled">;
+  operatorStatus: "enabled" | "disabled";
   unavailableReason: string | null;
 }
 
@@ -216,11 +218,27 @@ async function testCredential(cred: CredentialItem) {
 }
 
 async function toggleCredentialStatus(cred: CredentialItem) {
-  const status = cred.status === "active" ? "disabled" : "active";
-  await request(`/api/admin/v1/credentials/${cred.id}`, {
-    method: "PATCH",
-    body: JSON.stringify({ status })
-  });
+  const disabling = cred.operatorStatus !== "disabled";
+  // Resume keeps the recorded health; only reset explicitly when the retained
+  // health (or a legacy status=disabled row) would keep the key unusable.
+  const needsActiveReset =
+    !disabling &&
+    (cred.status === "disabled" ||
+      cred.healthStatus === "invalid" ||
+      cred.healthStatus === "exhausted");
+  const body = disabling
+    ? { operatorDisabled: true }
+    : needsActiveReset
+      ? { operatorDisabled: false, status: "active" }
+      : { operatorDisabled: false };
+  try {
+    await request(`/api/admin/v1/credentials/${cred.id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body)
+    });
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "更新状态失败");
+  }
   if (activeProvider.value) {
     await Promise.all([loadCredentials(activeProvider.value.id), loadProviders()]);
   }
@@ -484,6 +502,9 @@ onMounted(loadProviders);
               <td class="font-medium">{{ row.alias }}</td>
               <td>
                 <StatusBadge :tone="statusTone(row.effectiveStatus)" :label="row.effectiveStatus" />
+                <div v-if="row.operatorStatus === 'disabled'" class="text-xs text-muted">
+                  已停用 · 健康 {{ row.healthStatus }}
+                </div>
               </td>
               <td class="num">
                 {{ row.totalRequests }} / {{ row.totalFailures }}
@@ -517,7 +538,7 @@ onMounted(loadProviders);
                     {{ testingId === row.id ? "..." : "测活" }}
                   </button>
                   <button type="button" class="btn btn-sm" @click="toggleCredentialStatus(row)">
-                    {{ row.status === "active" ? "停用" : "启用" }}
+                    {{ row.operatorStatus === "disabled" ? "启用" : "停用" }}
                   </button>
                   <button
                     type="button"

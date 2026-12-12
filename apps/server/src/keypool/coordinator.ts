@@ -5,6 +5,7 @@ export interface CredentialCandidate {
   readonly id: string;
   readonly providerCode: string;
   readonly alias: string;
+  readonly operatorDisabled?: boolean;
   readonly status: "active" | "cooldown" | "exhausted" | "invalid" | "disabled";
   readonly weight: number;
   readonly rpmLimit: number | null;
@@ -203,10 +204,10 @@ export class KeyPoolCoordinator {
     const effectiveStatus: CredentialCandidate["status"] =
       candidate.status === "cooldown" && cooldownRemainingMs === 0 ? "active" : candidate.status;
 
+    const disabled = candidate.operatorDisabled || candidate.status === "disabled";
     const base = {
-      effectiveStatus,
-      operatorStatus:
-        candidate.status === "disabled" ? ("disabled" as const) : ("enabled" as const),
+      effectiveStatus: disabled ? ("disabled" as const) : effectiveStatus,
+      operatorStatus: disabled ? ("disabled" as const) : ("enabled" as const),
       // A disabled credential keeps its health signal in the DB, but the
       // operator state wins for availability and is reported separately.
       healthStatus: (candidate.status === "disabled" ? "active" : effectiveStatus) as Exclude<
@@ -216,7 +217,7 @@ export class KeyPoolCoordinator {
       cooldownRemainingMs
     };
 
-    if (candidate.status === "disabled") return { ...base, reason: "disabled" };
+    if (disabled) return { ...base, reason: "disabled" };
     if (candidate.status === "invalid") return { ...base, reason: "invalid" };
     if (effectiveStatus === "cooldown") return { ...base, reason: "cooldown" };
     if (candidate.status === "exhausted") return { ...base, reason: "exhausted" };

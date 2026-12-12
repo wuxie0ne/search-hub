@@ -68,6 +68,7 @@ export const credentials = sqliteTable(
       .references(() => providers.code, { onDelete: "cascade" }),
     alias: text("alias").notNull(),
     encryptedSecret: text("encrypted_secret").notNull(),
+    operatorDisabled: integer("operator_disabled", { mode: "boolean" }).notNull().default(false),
     status: text("status", {
       enum: ["active", "cooldown", "exhausted", "invalid", "disabled"]
     })

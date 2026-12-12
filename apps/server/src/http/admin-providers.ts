@@ -33,9 +33,20 @@ const CredentialCreateSchema = z
   })
   .strict();
 
-const CredentialPatchSchema = CredentialCreateSchema.partial()
-  .extend({
-    status: z.enum(["active", "cooldown", "exhausted", "invalid", "disabled"]).optional()
+// Declared explicitly (not .partial()) so omitted fields can never be filled
+// in by Create defaults (weight/rpmLimit/maxConcurrency/quota) on PATCH.
+const CredentialPatchSchema = z
+  .object({
+    alias: z.string().trim().min(1).max(128).optional(),
+    secret: z.string().trim().min(1).max(10_000).optional(),
+    weight: z.number().int().min(1).max(1_000).optional(),
+    rpmLimit: z.number().int().min(1).max(1_000_000).nullable().optional(),
+    maxConcurrency: z.number().int().min(1).max(1_000).optional(),
+    dailyQuota: z.number().int().min(0).nullable().optional(),
+    monthlyQuota: z.number().int().min(0).nullable().optional(),
+    status: z.enum(["active", "cooldown", "exhausted", "invalid", "disabled"]).optional(),
+    // Independent operator switch: disable/resume without touching health.
+    operatorDisabled: z.boolean().optional()
   })
   .strict();
 
@@ -260,10 +271,11 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
         id: r.id,
         providerCode: r.providerCode,
         alias: r.alias,
-        status: r.status,
+        status: r.operatorDisabled ? "disabled" : r.status,
         operatorStatus:
-          inspection?.operatorStatus ?? (r.status === "disabled" ? "disabled" : "enabled"),
-        healthStatus: inspection?.healthStatus ?? r.status,
+          inspection?.operatorStatus ??
+          (r.operatorDisabled || r.status === "disabled" ? "disabled" : "enabled"),
+        healthStatus: inspection?.healthStatus ?? (r.status === "disabled" ? "active" : r.status),
         effectiveStatus: inspection?.effectiveStatus ?? r.status,
         available: inspection?.available ?? false,
         unavailableReason: inspection?.reason ?? null,
@@ -352,13 +364,27 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
       ? container.secretBox.encrypt(d.secret, credentialAad(existing.providerCode, existing.id))
       : undefined;
 
+    // operatorDisabled is an independent switch: it never rewrites the health
+    // status, so disabling and resuming preserves invalid/cooldown/exhausted.
+    // Legacy `status: "disabled"` maps onto operatorDisabled (keeping health),
+    // while every other explicit status keeps the original semantics.
+    const operatorNext =
+      d.operatorDisabled ??
+      (d.status === "disabled" ? true : d.status !== undefined ? false : undefined);
+    const resumeLegacyDisabled =
+      operatorNext === false &&
+      (d.status === "disabled" || (d.status === undefined && existing.status === "disabled"));
+    const resetToActive = d.status === "active" || resumeLegacyDisabled;
+
     await container.db
       .update(credentials)
       .set({
         ...(d.alias !== undefined ? { alias: d.alias } : {}),
         ...(encryptedSecret ? { encryptedSecret } : {}),
-        ...(d.status !== undefined ? { status: d.status } : {}),
-        ...(d.status === "active" ? { cooldownUntil: null, lastError: null } : {}),
+        ...(operatorNext !== undefined ? { operatorDisabled: operatorNext } : {}),
+        ...(d.status !== undefined && d.status !== "disabled" ? { status: d.status } : {}),
+        ...(resumeLegacyDisabled ? { status: "active" as const } : {}),
+        ...(resetToActive ? { cooldownUntil: null, lastError: null } : {}),
         ...(d.weight !== undefined ? { weight: d.weight } : {}),
         ...(d.rpmLimit !== undefined ? { rpmLimit: d.rpmLimit } : {}),
         ...(d.maxConcurrency !== undefined ? { maxConcurrency: d.maxConcurrency } : {}),

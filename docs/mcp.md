@@ -12,15 +12,15 @@ The HTTP transport validates Origin, Host/Origin rebinding settings, body size, 
 
 ## Tools
 
-| Tool                  | Use                                           | Scope            | Upstream effect                         |
-| --------------------- | --------------------------------------------- | ---------------- | --------------------------------------- |
-| `search_web`          | One unified search                            | `search:read`    | May consume provider quota              |
-| `search_many`         | 1-5 independent directions                    | `search:read`    | May consume quota for each query        |
-| `get_search_content` | Read a saved hit by index | `search:read` and `fetch:read` | May fetch the original URL |
-| `fetch_url`           | Read a public source or its outline           | `fetch:read`     | The fetch cache can satisfy the request |
-| `fetch_many`          | Read 1–10 public sources concurrently         | `fetch:read`     | Up to five concurrent fetches           |
-| `get_capabilities`    | Discover types, filters, providers, limits    | `providers:read` | No upstream call                        |
-| `get_provider_status` | Sanitized health, latency, quota availability | `providers:read` | No upstream call                        |
+| Tool                  | Use                                           | Scope                          | Upstream effect                         |
+| --------------------- | --------------------------------------------- | ------------------------------ | --------------------------------------- |
+| `search_web`          | One unified search                            | `search:read`                  | May consume provider quota              |
+| `search_many`         | 1-5 independent directions                    | `search:read`                  | May consume quota for each query        |
+| `get_search_content`  | Read a saved hit by index                     | `search:read` and `fetch:read` | May fetch the original URL              |
+| `fetch_url`           | Read a public source or its outline           | `fetch:read`                   | The fetch cache can satisfy the request |
+| `fetch_many`          | Read 1–10 public sources concurrently         | `fetch:read`                   | Up to five concurrent fetches           |
+| `get_capabilities`    | Discover types, filters, providers, limits    | `providers:read`               | No upstream call                        |
+| `get_provider_status` | Sanitized health, latency, quota availability | `providers:read`               | No upstream call                        |
 
 ## Reuse a search
 

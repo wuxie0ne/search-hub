@@ -102,7 +102,8 @@ export function createAdminLogsAndSettingsRoutes(container: AppContainer): Hono<
       mcpEndpoint: `${container.config.PUBLIC_ORIGIN.replace(/\/$/, "")}${container.config.MCP_PATH}`,
       enabledProviders: providerRows.filter((p) => p.enabled).length,
       totalProviders: container.registry.catalog().length,
-      activeCredentials: credRows.filter((cr) => cr.status === "active").length,
+      activeCredentials: credRows.filter((cr) => !cr.operatorDisabled && cr.status === "active")
+        .length,
       totalCredentials: credRows.length,
       stats24h: {
         totalRequests: total24h,

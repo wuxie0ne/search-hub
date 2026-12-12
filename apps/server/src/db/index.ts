@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS credentials (
   provider_code TEXT NOT NULL REFERENCES providers(code) ON DELETE CASCADE,
   alias TEXT NOT NULL,
   encrypted_secret TEXT NOT NULL,
+  operator_disabled INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'active',
   weight INTEGER NOT NULL DEFAULT 1,
   rpm_limit INTEGER,
@@ -119,6 +120,10 @@ export function openDatabase(dbPath: string): { sqlite: Database.Database; db: A
   sqlite.pragma("foreign_keys = ON");
   sqlite.pragma("busy_timeout = 5000");
   sqlite.exec(DDL);
+  const keyColumns = sqlite.pragma("table_info(credentials)") as { name: string }[];
+  if (!keyColumns.some((column) => column.name === "operator_disabled")) {
+    sqlite.exec("ALTER TABLE credentials ADD COLUMN operator_disabled INTEGER NOT NULL DEFAULT 0");
+  }
   const tokenColumns = sqlite.pragma("table_info(api_tokens)") as Array<{
     name: string;
     notnull: number;

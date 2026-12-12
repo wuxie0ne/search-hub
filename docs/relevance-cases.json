@@ -6,9 +6,7 @@
       "id": "node24-lookup-array",
       "query": "Node.js 24 net.connect lookup options all true Invalid IP address",
       "topic": "error_debug",
-      "officialDomains": [
-        "nodejs.org"
-      ],
+      "officialDomains": ["nodejs.org"],
       "results": [
         {
           "title": "Node.js tutorial: networking basics for beginners",
@@ -54,10 +52,7 @@
       "id": "vue-tsc-vmodel-property",
       "query": "vue-tsc v-model reactive Property value does not exist",
       "topic": "error_debug",
-      "officialDomains": [
-        "vuejs.org",
-        "github.com"
-      ],
+      "officialDomains": ["vuejs.org", "github.com"],
       "results": [
         {
           "title": "Property value does not exist on reactive v-model type",
@@ -103,11 +98,7 @@
       "id": "hono-mcp-streamable-http",
       "query": "Hono StreamableHTTPServerTransport Node.js MCP server",
       "topic": "api_docs",
-      "officialDomains": [
-        "modelcontextprotocol.io",
-        "hono.dev",
-        "github.com"
-      ],
+      "officialDomains": ["modelcontextprotocol.io", "hono.dev", "github.com"],
       "results": [
         {
           "title": "Hono Node.js adapter | Hono",
@@ -154,10 +145,7 @@
       "id": "drizzle-sqlite-migrations",
       "query": "drizzle-kit migrations generate sqlite foreign keys official documentation",
       "topic": "api_docs",
-      "officialDomains": [
-        "orm.drizzle.team",
-        "github.com"
-      ],
+      "officialDomains": ["orm.drizzle.team", "github.com"],
       "results": [
         {
           "title": "Getting started with Drizzle ORM",
@@ -203,10 +191,7 @@
       "id": "vite8-rolldown-changelog",
       "query": "Vite 8 rolldownOptions codeSplitting changelog",
       "topic": "version_release",
-      "officialDomains": [
-        "vitejs.dev",
-        "github.com"
-      ],
+      "officialDomains": ["vitejs.dev", "github.com"],
       "results": [
         {
           "title": "Vite 8 setup video",
@@ -252,9 +237,7 @@
       "id": "python314-release",
       "query": "Python 3.14 release date new features",
       "topic": "version_release",
-      "officialDomains": [
-        "python.org"
-      ],
+      "officialDomains": ["python.org"],
       "results": [
         {
           "title": "Python 3.14 mirror discussion",
@@ -299,10 +282,7 @@
       "id": "nextjs-hydration-issue",
       "query": "Next.js hydration failed error issue 51234",
       "topic": "issue_tracking",
-      "officialDomains": [
-        "github.com",
-        "nextjs.org"
-      ],
+      "officialDomains": ["github.com", "nextjs.org"],
       "results": [
         {
           "title": "Fixing hydration errors in Next.js",
@@ -348,9 +328,7 @@
       "id": "sqlite-busy-wal",
       "query": "SQLITE_BUSY database is locked WAL mode",
       "topic": "error_debug",
-      "officialDomains": [
-        "sqlite.org"
-      ],
+      "officialDomains": ["sqlite.org"],
       "results": [
         {
           "title": "Write-Ahead Logging | SQLite",
@@ -396,9 +374,7 @@
       "id": "react19-use-hook",
       "query": "React 19 use hook official documentation",
       "topic": "api_docs",
-      "officialDomains": [
-        "react.dev"
-      ],
+      "officialDomains": ["react.dev"],
       "results": [
         {
           "title": "Using the React use hook",
@@ -443,9 +419,7 @@
       "id": "rrf-information-retrieval",
       "query": "Reciprocal Rank Fusion RRF information retrieval algorithm",
       "topic": "general",
-      "officialDomains": [
-        "dl.acm.org"
-      ],
+      "officialDomains": ["dl.acm.org"],
       "results": [
         {
           "title": "Hybrid search ranking notes",
@@ -490,10 +464,7 @@
       "id": "chinese-ai-search-gateway",
       "query": "AI 搜索网关 Tavily Exa 延迟 对比",
       "topic": "general",
-      "officialDomains": [
-        "tavily.com",
-        "exa.ai"
-      ],
+      "officialDomains": ["tavily.com", "exa.ai"],
       "results": [
         {
           "title": "AI search gateway benchmarks",
@@ -539,9 +510,7 @@
       "id": "typescript-satisfies-operator",
       "query": "TypeScript satisfies operator official documentation",
       "topic": "api_docs",
-      "officialDomains": [
-        "typescriptlang.org"
-      ],
+      "officialDomains": ["typescriptlang.org"],
       "results": [
         {
           "title": "satisfies operator edge cases issue",

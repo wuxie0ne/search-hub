@@ -31,33 +31,6 @@ export interface ProviderKeyPoolInspection {
   readonly credentials: readonly CredentialInspection[];
 }
 
-/**
- * Credential status is split between operator intent and observed health.
- * `disabled` is operator-owned; every other state is health-derived and can be
- * recovered automatically (cooldown expiry) or by a clean request.
- */
-export function credentialStatusSemantics(
-  status: CredentialCandidate["status"],
-  cooldownUntil: Date | null,
-  now = Date.now()
-): {
-  operatorStatus: "enabled" | "disabled";
-  healthStatus: Exclude<CredentialCandidate["status"], "disabled">;
-  effectiveStatus: CredentialCandidate["status"];
-} {
-  const expiredCooldown =
-    status === "cooldown" && (cooldownUntil === null || cooldownUntil.getTime() <= now);
-  const effectiveStatus: CredentialCandidate["status"] = expiredCooldown ? "active" : status;
-  return {
-    operatorStatus: status === "disabled" ? "disabled" : "enabled",
-    healthStatus: (status === "disabled" ? "active" : effectiveStatus) as Exclude<
-      CredentialCandidate["status"],
-      "disabled"
-    >,
-    effectiveStatus
-  };
-}
-
 export class KeyPoolService {
   readonly #db: AppDatabase;
   readonly #secretBox: SecretBox;
@@ -81,6 +54,7 @@ export class KeyPoolService {
       id: r.id,
       providerCode: r.providerCode,
       alias: r.alias,
+      operatorDisabled: r.operatorDisabled,
       status:
         r.status === "cooldown" && r.cooldownUntil && r.cooldownUntil <= now ? "active" : r.status,
       weight: r.weight,

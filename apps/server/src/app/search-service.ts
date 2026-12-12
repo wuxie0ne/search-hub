@@ -134,7 +134,7 @@ export class SearchService {
     const rows = await this.#db.select().from(credentials);
     const counts = new Map<string, number>();
     for (const row of rows)
-      if (row.status === "active")
+      if (!row.operatorDisabled && row.status === "active")
         counts.set(row.providerCode, (counts.get(row.providerCode) ?? 0) + 1);
     return counts;
   }
