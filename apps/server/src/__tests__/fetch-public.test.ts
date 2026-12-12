@@ -465,3 +465,26 @@ describe("Markdown representation selection", () => {
     expect(requests.map((request) => request.url)).toEqual([url, url]);
   });
 });
+
+it("revalidates original pages without forwarding validators to redirects", async () => {
+  const url = "https://docs.example.com/start";
+  const dest = "https://other.example.com/article";
+  const validators = { etag: '"rev1"', lastModified: "Sat, 12 Dec 2026 00:00:00 GMT" };
+  fixtures.set(url, { status: 304, headers: {} });
+  expect(await fetchPublicText(url, { ...options, validators })).toMatchObject({
+    notModified: true
+  });
+  expect(requests[0]?.options.headers).toMatchObject({
+    "If-None-Match": validators.etag,
+    "If-Modified-Since": validators.lastModified
+  });
+  fixtures.set(url, { status: 302, headers: { location: dest } });
+  fixtures.set(dest, {
+    headers: { "content-type": "text/plain", "cache-control": "no-store" },
+    body: "article"
+  });
+  const page = await fetchPublicText(url, { ...options, validators });
+  expect(page.noStore).toBe(true);
+  expect(requests.at(-1)?.options.headers).not.toHaveProperty("If-None-Match");
+  expect(requests.at(-1)?.options.headers).not.toHaveProperty("If-Modified-Since");
+});

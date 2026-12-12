@@ -711,7 +711,7 @@ export class SearchRouter {
           // Never persist attempt history (credential ids) in the shared cache.
           attempts: []
         },
-        180
+        input.intent === "news" || input.freshness ? 90 : 300
       );
     }
     return outcome;

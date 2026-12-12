@@ -7,5 +7,5 @@
 - [x] 2.2 Bound automatic refinement and expose a switch
 
 ## 3. Deep reads
-- [ ] 3.1 Improve GitHub reading and version discovery
-- [ ] 3.2 Improve caching and validate integrations
+- [x] 3.1 Improve GitHub reading and version discovery
+- [x] 3.2 Improve caching and validate integrations

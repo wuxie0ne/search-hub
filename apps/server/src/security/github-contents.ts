@@ -44,7 +44,7 @@ export async function loadRepository(
   parsed: Extract<Parsed, { kind: "repo" }>,
   canonical: string,
   get: Get,
-  options: { timeoutMs: number; signal?: AbortSignal }
+  options: { timeoutMs: number; signal?: AbortSignal; githubToken?: string | null }
 ): Promise<FetchedPage> {
   const meta = readJson(await get(repoApi(parsed.owner, parsed.repo)), REPO);
   const fullName = cleanText(meta.full_name) || `${parsed.owner}/${parsed.repo}`;
@@ -97,6 +97,23 @@ export async function loadRepository(
   const homepage = cleanText(meta.homepage);
   if (homepage) details.push(`Homepage: ${clip(homepage, 200)}`);
   if (details.length > 0) lines.push(details.join(" · "));
+
+  const base = `https://github.com/${fullName}`;
+  const commitsPath = meta.default_branch
+    ? `/commits/${encodeURIComponent(cleanText(meta.default_branch))}`
+    : "/commits";
+  lines.push(
+    "",
+    "## Links",
+    "",
+    [
+      `[Issues](${base}/issues)`,
+      `[Open pull requests](${base}/pulls?q=is%3Apr+is%3Aopen)`,
+      `[Discussions](${base}/discussions)`,
+      `[Releases](${base}/releases)`,
+      `[Commits](${base}${commitsPath})`
+    ].join(" · ")
+  );
 
   if (readme) {
     const cleaned = cleanMarkdown(readme);

@@ -4,6 +4,7 @@ import { type requestPublicHttp } from "./ssrf.js";
 import { type Parsed, createGet } from "./github-common.js";
 import { loadRepository, loadTree } from "./github-contents.js";
 import { loadReleases, loadRelease, loadCommit } from "./github-history.js";
+import { loadCompare } from "./github-compare.js";
 
 const OWNER_PATTERN = /^[A-Za-z\d](?:[A-Za-z\d-]{0,38})$/;
 const REPO_PATTERN = /^[A-Za-z\d._-]{1,100}$/;
@@ -83,6 +84,16 @@ function parseGithubRepositoryUrl(source: URL): Parsed | null {
     if (!sha || extra.length > 0) return null;
     return { kind: "commit", owner, repo, sha };
   }
+  if (route === "compare") {
+    const [range, ...extra] = tail;
+    if (!range || extra.length > 0) return null;
+    const parts = range.split("...");
+    if (parts.length !== 2) return null;
+    const [base, head] = parts;
+    if (!base || !head || base.length > 200 || head.length > 200) return null;
+    if ([base, head].some((ref) => ref === "." || ref === ".." || ref.includes("/"))) return null;
+    return { kind: "compare", owner, repo, base, head };
+  }
   return null;
 }
 
@@ -99,17 +110,28 @@ function webUrl(parsed: Parsed): string {
       return `${base}/releases/tag/${encodeURIComponent(parsed.tag)}`;
     case "commit":
       return `${base}/commit/${encodeURIComponent(parsed.sha)}`;
+    case "compare":
+      return `${base}/compare/${encodeURIComponent(parsed.base)}...${encodeURIComponent(
+        parsed.head
+      )}`;
   }
 }
 
+export type GithubViewOptions = {
+  timeoutMs: number;
+  signal?: AbortSignal;
+  githubToken?: string | null;
+};
+
 /**
- * Render a public GitHub repository page through the unauthenticated GitHub API.
- * Supports repository overview (metadata + README), tree listings, releases, and commits.
+ * Render a public GitHub repository page through the GitHub API.
+ * Supports repository overview (metadata + README), tree listings, releases, commits, and compares.
+ * An optional SEARCHHUB_GITHUB_TOKEN is only used after an anonymous public-repository check.
  * Returns `null` for URL shapes handled elsewhere (blobs, issues, pull requests) or unsupported.
  */
 export async function fetchGithubRepository(
   source: URL,
-  options: { timeoutMs: number; signal?: AbortSignal },
+  options: GithubViewOptions,
   fetcher: typeof requestPublicHttp
 ): Promise<FetchedPage | null> {
   const parsed = parseGithubRepositoryUrl(source);
@@ -128,5 +150,7 @@ export async function fetchGithubRepository(
       return loadRelease(parsed, canonical, get);
     case "commit":
       return loadCommit(parsed, canonical, get);
+    case "compare":
+      return loadCompare(parsed, canonical, get);
   }
 }

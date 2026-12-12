@@ -78,6 +78,7 @@ export const COMMIT = z.object({
         filename: z.string(),
         previous_filename: z.string().nullish(),
         status: z.string(),
+        html_url: z.string().nullish(),
         additions: z.number().int().nonnegative().optional(),
         deletions: z.number().int().nonnegative().optional(),
         changes: z.number().int().nonnegative().optional(),
@@ -86,4 +87,36 @@ export const COMMIT = z.object({
     )
     .optional(),
   author: z.object({ login: z.string() }).nullish()
+});
+
+const COMPARE_COMMIT = z.object({
+  sha: z.string(),
+  html_url: z.string().nullish(),
+  commit: z
+    .object({
+      message: z.string(),
+      author: z.object({ date: z.string().nullish() }).nullish()
+    })
+    .nullish()
+});
+
+export const COMPARE = z.object({
+  status: z.string().nullish(),
+  ahead_by: z.number().int().nonnegative().optional(),
+  behind_by: z.number().int().nonnegative().optional(),
+  total_commits: z.number().int().nonnegative().optional(),
+  html_url: z.string().nullish(),
+  commits: z.array(COMPARE_COMMIT).optional(),
+  files: z
+    .array(
+      z.object({
+        filename: z.string(),
+        status: z.string(),
+        additions: z.number().int().nonnegative().optional(),
+        deletions: z.number().int().nonnegative().optional(),
+        changes: z.number().int().nonnegative().optional(),
+        patch: z.string().nullish()
+      })
+    )
+    .optional()
 });

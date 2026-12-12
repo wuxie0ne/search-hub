@@ -2,9 +2,9 @@ import { z } from "zod";
 import { type FetchedPage, type FetchQualityNote } from "../core/types.js";
 import { FetchError, upstreamFetchError } from "./fetch-diagnostics.js";
 import { type requestPublicHttp, type HttpResult } from "./ssrf.js";
+import { createGithubGet, type GithubGet, type GithubGetOptions } from "./github-auth.js";
 
 const API_ROOT = "https://api.github.com";
-const API_MAX_BYTES = 1024 * 1024;
 const PAGE_LIMIT = 8_000;
 export const README_LIMIT = 6_000;
 export const RELEASE_BODY_LIMIT = 900;
@@ -17,10 +17,6 @@ export const MAX_PATCHES = 3;
 export const PATCH_LIMIT = 500;
 export const MAX_ASSETS = 8;
 export const MAX_TREE_REF_SEGMENTS = 3;
-const API_HEADERS: Record<string, string> = {
-  "User-Agent": "SearchHub",
-  Accept: "application/vnd.github+json"
-};
 export type TreeParsed = {
   readonly kind: "tree";
   readonly owner: string;
@@ -42,9 +38,16 @@ export type Parsed =
       readonly owner: string;
       readonly repo: string;
       readonly sha: string;
+    }
+  | {
+      readonly kind: "compare";
+      readonly owner: string;
+      readonly repo: string;
+      readonly base: string;
+      readonly head: string;
     };
 
-export type Get = (url: string, headers?: Record<string, string>) => Promise<HttpResult>;
+export type Get = GithubGet;
 
 function githubError(response: HttpResult): FetchError {
   const { headers, body, status, url } = response;
@@ -165,19 +168,30 @@ export function repoApi(owner: string, repo: string): string {
   return `${API_ROOT}/repos/${owner}/${repo}`;
 }
 
-export function createGet(
-  fetcher: typeof requestPublicHttp,
-  options: { timeoutMs: number; signal?: AbortSignal }
-): Get {
-  const deadline = AbortSignal.timeout(options.timeoutMs);
-  const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
-  return (url, headers = API_HEADERS) =>
-    fetcher({
-      url,
-      headers,
-      signal,
-      timeoutMs: options.timeoutMs,
-      maxBytes: API_MAX_BYTES,
-      strictContentEncoding: true
-    });
+export function createGet(fetcher: typeof requestPublicHttp, options: GithubGetOptions): Get {
+  return createGithubGet(fetcher, options);
+}
+
+/** First new-file line of a unified diff, so views can point at real line numbers. */
+export function firstPatchLine(patch: string | null | undefined): number | undefined {
+  if (!patch) return undefined;
+  const match = /^@@ -\d+(?:,\d+)? \+(\d+)/m.exec(patch);
+  return match ? Number(match[1]) : undefined;
+}
+
+export function blobUrl(
+  owner: string,
+  repo: string,
+  sha: string,
+  path: string,
+  line?: number
+): string {
+  const encoded = path
+    .split("/")
+    .filter(Boolean)
+    .map((part) => encodeURIComponent(part))
+    .join("/");
+  return `https://github.com/${owner}/${repo}/blob/${encodeURIComponent(sha)}/${encoded}${
+    line ? `#L${line}` : ""
+  }`;
 }

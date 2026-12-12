@@ -1,6 +1,17 @@
 import type { FetchedPage, FetchQualityNote } from "../core/types.js";
+import { tokenizeQuery } from "../core/case-extractor.js";
+import { extractVersions } from "../core/developer-query.js";
 import { FetchError } from "./fetch-diagnostics.js";
 import { requestPublicHttp, validatePublicUrl } from "./ssrf.js";
+import {
+  decodeUrlSegment,
+  detectQueryLocale,
+  extractVersionTokens,
+  scoreLocaleAffinity,
+  scorePathSections,
+  scoreVersionAffinity,
+  urlSearchText
+} from "./version-links.js";
 
 const INDEX_TIMEOUT_MS = 4_000;
 const MAX_INDEX_BYTES = 512 * 1024;
@@ -17,6 +28,11 @@ interface IndexResult {
   readonly url: string;
   readonly body: string | null;
   readonly error: string | null;
+}
+interface QueryProfile {
+  readonly tokens: ReadonlySet<string>;
+  readonly versions: readonly string[];
+  readonly locale: string | null;
 }
 
 function normalizeHost(host: string): string {
@@ -42,13 +58,7 @@ function resolveSameHostLink(raw: string, base: URL): URL | null {
 
 function titleFromUrl(url: URL): string {
   const tail = url.pathname.split("/").filter(Boolean).pop() ?? url.hostname;
-  let decoded = tail;
-  try {
-    decoded = decodeURIComponent(tail);
-  } catch {
-    /* keep encoded segment */
-  }
-  const cleaned = decoded
+  const cleaned = decodeUrlSegment(tail)
     .replace(/\.(?:mdx?|markdown|html?|txt|xml)$/i, "")
     .replace(/[-_]+/g, " ")
     .trim();
@@ -102,40 +112,46 @@ function parseSitemap(xml: string, indexUrl: URL): Candidate[] {
   return out;
 }
 
-function tokenize(text: string): string[] {
-  return text
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .map((t) => t.trim())
-    .filter((t) => t.length > 1 || /^\d$/.test(t));
-}
-function extractVersions(text: string): string[] {
-  const matches = text.toLowerCase().matchAll(/\bv?(\d+(?:\.\d+)+)\b/g);
-  return Array.from(matches, (m) => m[1] ?? "").filter(Boolean);
-}
-
 function isMarkdownCounterpart(url: string): boolean {
   const { pathname } = new URL(url);
   return /\.(?:mdx?|markdown|txt)$/i.test(pathname) || /\/llms-full\.txt$/i.test(pathname);
 }
 
-function scoreCandidate(candidate: Candidate, tokens: string[], versions: string[]): number {
-  const titleTokens = new Set(tokenize(candidate.title));
-  const haystack = new Set(tokenize(`${candidate.title} ${candidate.url}`));
-  const lowerUrl = candidate.url.toLowerCase();
-  const lowerTitle = candidate.title.toLowerCase();
-  let score = 0;
-  for (const token of tokens) {
-    if (titleTokens.has(token)) score += 3;
-    else if (haystack.has(token)) score += 1.2;
-  }
+/** Collect query terms plus requested versions and locale for candidate scoring. */
+function buildProfile(query: string): QueryProfile {
+  const tokens = tokenizeQuery(query);
+  const versions = Array.from(
+    new Set([...extractVersions(query), ...extractVersionTokens(query).map((token) => token.raw)])
+  ).slice(0, 6);
   for (const version of versions) {
-    if (lowerUrl.includes(version) || lowerTitle.includes(version)) score += 2;
+    tokens.delete(version);
+    tokens.delete(`v${version}`);
+    for (const piece of version.split(".")) tokens.delete(piece);
   }
+  return { tokens, versions, locale: detectQueryLocale(query) };
+}
+
+function scoreCandidate(
+  candidate: Candidate,
+  profile: QueryProfile
+): { score: number; versionMatch: number } {
+  const url = new URL(candidate.url);
+  const haystack = urlSearchText(url, candidate.title);
+  const titleTokens = tokenizeQuery(candidate.title);
+  const hayTokens = tokenizeQuery(haystack);
+  let score = 0;
+  for (const token of profile.tokens) {
+    if (titleTokens.has(token)) score += 3;
+    else if (hayTokens.has(token)) score += 1.2;
+  }
+  const versionMatch = scoreVersionAffinity(profile.versions, haystack);
+  score += versionMatch;
+  score += scoreLocaleAffinity(profile.locale, url);
+  score += scorePathSections(profile.tokens, url);
   if (isMarkdownCounterpart(candidate.url)) score += 1.5;
   if (candidate.source === "llms") score += 0.5;
-  const depth = new URL(candidate.url).pathname.split("/").filter(Boolean).length;
-  return score - Math.min(depth, 6) * 0.2;
+  const depth = url.pathname.split("/").filter(Boolean).length;
+  return { score: score - Math.min(depth, 6) * 0.2, versionMatch };
 }
 
 async function fetchIndex(
@@ -168,8 +184,9 @@ async function fetchIndex(
 
 /**
  * Bounded, same-host discovery: reads `/llms.txt` and `/sitemap.xml`, ranks the
- * advertised links against the query, and returns a capped Markdown link list.
- * Never crawls or follows discovered links.
+ * advertised links against the query (version, locale, and decoded section
+ * aware), and returns a capped Markdown link list. Never crawls or follows
+ * discovered links, and never accepts cross-host entries.
  */
 export async function discover(
   url: string,
@@ -189,12 +206,11 @@ export async function discover(
     ["llms.txt", llms],
     ["sitemap.xml", sitemap]
   ] as const) {
-    if (result.error) {
+    if (result.error)
       notes.push({
         code: "discovery_source_unavailable",
         message: `${name} could not be read (${result.error}).`
       });
-    }
   }
   const candidates = [
     ...(llms.body ? parseLlmsTxt(llms.body, new URL(llms.url)) : []),
@@ -207,13 +223,20 @@ export async function discover(
     });
   }
 
-  const tokens = Array.from(new Set(tokenize(query)));
-  const versions = extractVersions(query);
+  const profile = buildProfile(query);
   const byUrl = new Map<string, { candidate: Candidate; score: number }>();
+  let versionHits = 0;
   for (const candidate of candidates) {
-    const score = scoreCandidate(candidate, tokens, versions);
+    const { score, versionMatch } = scoreCandidate(candidate, profile);
+    if (versionMatch > 0) versionHits += 1;
     const existing = byUrl.get(candidate.url);
     if (!existing || score > existing.score) byUrl.set(candidate.url, { candidate, score });
+  }
+  if (profile.versions.length && versionHits === 0) {
+    notes.push({
+      code: "discovery_version_unmatched",
+      message: `No discovered link advertises version ${profile.versions.join(", ")}.`
+    });
   }
   const ranked = [...byUrl.values()]
     .sort((a, b) => b.score - a.score || a.candidate.url.length - b.candidate.url.length)

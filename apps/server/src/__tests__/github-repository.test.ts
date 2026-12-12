@@ -31,7 +31,7 @@ function harness(routes: Record<string, Route>) {
   return { fetcher: fetcher as unknown as typeof requestPublicHttp, calls };
 }
 
-const options = { timeoutMs: 1_000 };
+const options = { timeoutMs: 1_000, githubToken: null };
 
 describe("GitHub repository URL support", () => {
   it.each([

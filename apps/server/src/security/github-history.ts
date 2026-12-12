@@ -20,6 +20,8 @@ import {
   dateOnly,
   addNote,
   buildPage,
+  firstPatchLine,
+  blobUrl,
   repoApi
 } from "./github-common.js";
 
@@ -78,8 +80,18 @@ export async function loadReleases(
         `Showing at most ${MAX_RELEASES} releases. Open GitHub for the full list.`
       );
     }
-    for (const release of releases.slice(0, MAX_RELEASES)) {
+    for (const [index, release] of releases.slice(0, MAX_RELEASES).entries()) {
       lines.push("", renderRelease(release, RELEASE_BODY_LIMIT, notes));
+      const previous = releases[index + 1];
+      if (previous) {
+        const range = `${encodeURIComponent(previous.tag_name)}...${encodeURIComponent(
+          release.tag_name
+        )}`;
+        lines.push(
+          "",
+          `Changelog: [${previous.tag_name}...${release.tag_name}](https://github.com/${fullName}/compare/${range})`
+        );
+      }
     }
   }
 
@@ -181,7 +193,13 @@ export async function loadCommit(
           ? ` · +${file.additions ?? 0} / -${file.deletions ?? 0}`
           : "";
       const previous = file.previous_filename ? ` (from \`${file.previous_filename}\`)` : "";
-      lines.push(`- \`${file.filename}\`${previous} · ${file.status}${changes}`);
+      const line = firstPatchLine(file.patch);
+      const where = line
+        ? ` · [L${line}](${
+            file.html_url ?? blobUrl(parsed.owner, parsed.repo, commit.sha, file.filename)
+          }#L${line})`
+        : "";
+      lines.push(`- \`${file.filename}\`${previous} · ${file.status}${changes}${where}`);
     }
     if (files.length > MAX_FILES) {
       addNote(

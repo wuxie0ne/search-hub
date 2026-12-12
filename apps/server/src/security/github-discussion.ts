@@ -1,12 +1,18 @@
 import { z } from "zod";
 import type { FetchedPage, FetchQualityNote } from "../core/types.js";
 import { describeFetchError, FetchError, upstreamFetchError } from "./fetch-diagnostics.js";
+import { createGithubGet } from "./github-auth.js";
 import type { HttpResult, requestPublicHttp } from "./ssrf.js";
 
 const AUTHOR = z.object({ login: z.string().max(100) }).nullish();
 const ISSUE = z.object({
   title: z.string(),
   state: z.enum(["open", "closed"]),
+  state_reason: z.string().nullish(),
+  closed_at: z.string().nullish(),
+  author_association: z.string().nullish(),
+  milestone: z.object({ title: z.string() }).nullish(),
+  assignees: z.array(z.object({ login: z.string() })).optional(),
   user: AUTHOR,
   body: z.string().nullish(),
   created_at: z.string().optional(),
@@ -18,9 +24,33 @@ const COMMENTS = z.array(
   z.object({
     id: z.number().int().positive(),
     user: AUTHOR,
+    author_association: z.string().nullish(),
     body: z.string().nullish()
   })
 );
+
+const MAINTAINER_ROLES = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+function isMaintainer(association: string | null | undefined): boolean {
+  return association ? MAINTAINER_ROLES.has(association) : false;
+}
+
+/** Bounded list of issue/PR references in the description, so agents can jump to linked context. */
+function referencedLinks(body: string, owner: string, repo: string, current: string): string[] {
+  const links = new Map<string, string>();
+  const pattern = /(?:\b([A-Za-z\d-]{1,39})\/([A-Za-z\d._-]{1,100}))?#(\d{1,7})\b/g;
+  for (const match of body.matchAll(pattern)) {
+    const [, refOwner, refRepo, number] = match;
+    if (!number || number === current) continue;
+    const target = refOwner && refRepo ? `${refOwner}/${refRepo}` : `${owner}/${repo}`;
+    const key = `${target}#${number}`;
+    if (!links.has(key)) {
+      links.set(key, `[${key}](https://github.com/${target}/issues/${number})`);
+      if (links.size >= 6) break;
+    }
+  }
+  return [...links.values()];
+}
 
 const PAGE_LIMIT = 6_000;
 const BODY_LIMIT = 4_000;
@@ -75,41 +105,94 @@ function clip(text: string, limit: number): string {
 
 export async function fetchGithubDiscussion(
   source: URL,
-  options: { timeoutMs: number; signal?: AbortSignal },
+  options: { timeoutMs: number; signal?: AbortSignal; githubToken?: string | null },
   request: typeof requestPublicHttp
 ): Promise<FetchedPage | undefined> {
   if (source.hostname !== "github.com") return;
+  const files = /^\/([a-z\d-]+)\/([\w.-]+)\/pull\/(\d+)\/files\/?$/i.exec(source.pathname);
+  if (files) {
+    const [, owner, repo, number] = files;
+    const get = createGithubGet(request, options);
+    const items = readJson(
+      await get(`https://api.github.com/repos/${owner}/${repo}/pulls/${number}/files?per_page=31`),
+      z.array(
+        z.object({
+          filename: z.string(),
+          status: z.string(),
+          additions: z.number(),
+          deletions: z.number()
+        })
+      )
+    );
+    const title = `${owner}/${repo} PR #${number} changed files`;
+    const lines = items
+      .slice(0, 30)
+      .map(
+        (f) =>
+          `- \`${clip(f.filename, 130)}\` · ${clip(f.status, 20)} · +${f.additions} / -${f.deletions}`
+      );
+    return {
+      title,
+      url: source.href,
+      kind: "markdown",
+      contentType: "text/markdown",
+      fetchedAt: new Date().toISOString(),
+      content: clip(["# " + title, ...lines].join("\n"), PAGE_LIMIT),
+      ...(items.length > 30
+        ? {
+            qualityNotes: [
+              { code: "github_files_truncated", message: "Showing the first 30 files." }
+            ]
+          }
+        : {})
+    };
+  }
   const match = /^\/([a-z\d-]+)\/([\w.-]+)\/(issues|pull)\/(\d+)\/?$/i.exec(source.pathname);
   if (!match) return;
 
-  const [, owner, repo, path = "", number] = match;
+  const [, owner = "", repo = "", path = "", number = ""] = match;
   const route = path.toLowerCase();
   const url = `https://github.com/${owner}/${repo}/${route}/${number}`;
   const endpoint = `https://api.github.com/repos/${owner}/${repo}/issues/${number}`;
-  const deadline = AbortSignal.timeout(options.timeoutMs);
-  const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
-  const get = (apiUrl: string) =>
-    request({
-      url: apiUrl,
-      headers: { "User-Agent": "SearchHub", Accept: "application/vnd.github+json" },
-      signal,
-      timeoutMs: options.timeoutMs,
-      maxBytes: 2 * 1024 * 1024,
-      strictContentEncoding: true
-    });
+  const get = createGithubGet(request, options);
 
   const issue = readJson(await get(endpoint), ISSUE);
   const title = clip(issue.title.replace(/\s+/g, " ").trim(), 300);
-  const state = issue.pull_request?.merged_at ? "merged" : issue.state;
+  const state = issue.pull_request?.merged_at
+    ? "merged"
+    : issue.state === "closed" && issue.state_reason === "not_planned"
+      ? "closed (not planned)"
+      : issue.state;
   const kind = issue.pull_request || route === "pull" ? "Pull request" : "Issue";
+  const repoRoot = `https://github.com/${owner}/${repo}`;
   const labels = issue.labels?.map((label) => label.name).join(", ");
+  const assignees = issue.assignees?.map((user) => `@${user.login}`).join(", ");
+  const references = referencedLinks(issue.body ?? "", owner, repo, number);
+  const dates = [
+    issue.created_at ? `Opened: ${issue.created_at.slice(0, 10)}` : undefined,
+    issue.closed_at ? `Closed: ${issue.closed_at.slice(0, 10)}` : undefined
+  ].filter((part): part is string => Boolean(part));
   const body = issue.body?.trim() ?? "";
+  const discussionLinks = [
+    `[Repository](${repoRoot})`,
+    `[All issues](${repoRoot}/issues)`,
+    kind === "Pull request" ? `[All pull requests](${repoRoot}/pulls)` : undefined,
+    kind === "Pull request" ? `[Commits](${url}/commits)` : undefined,
+    kind === "Pull request" ? `[Files changed](${url}/files)` : undefined
+  ].filter((part): part is string => Boolean(part));
   const header = [
     `# ${title}`,
-    `[${kind} #${number}](${url}) · ${state}${issue.user ? ` · @${issue.user.login}` : ""}`,
-    ...(labels ? [`Labels: ${clip(labels, 240)}`] : [])
+    `[${kind} #${number}](${url}) · ${state}${issue.user ? ` · @${issue.user.login}` : ""}${
+      isMaintainer(issue.author_association) ? " · maintainer" : ""
+    }`,
+    discussionLinks.join(" · "),
+    ...(dates.length ? [dates.join(" · ")] : []),
+    ...(labels ? [`Labels: ${clip(labels, 240)}`] : []),
+    ...(issue.milestone ? [`Milestone: ${clip(issue.milestone.title, 120)}`] : []),
+    ...(assignees ? [`Assignees: ${clip(assignees, 200)}`] : []),
+    ...(references.length ? [`Referenced: ${references.join(", ")}`] : [])
   ].join("\n\n");
-  let content = body ? `${header}\n\n${clip(body, BODY_LIMIT)}` : header;
+  let content = clip(body ? `${header}\n\n${clip(body, BODY_LIMIT)}` : header, PAGE_LIMIT);
   let shown = 0;
   let commentClipped = false;
   const qualityNotes: FetchQualityNote[] = [];
@@ -119,10 +202,14 @@ export async function fetchGithubDiscussion(
       const comments = readJson(
         await get(`${endpoint}/comments?per_page=${MAX_COMMENTS}`),
         COMMENTS
+      ).sort(
+        (a, b) =>
+          Number(isMaintainer(b.author_association)) - Number(isMaintainer(a.author_association))
       );
       for (const comment of comments.slice(0, MAX_COMMENTS)) {
         const author = comment.user ? `@${comment.user.login}` : "Comment";
-        const prefix = `${shown === 0 ? "\n\n## Comments" : ""}\n\n[${author}](${url}#issuecomment-${comment.id})\n\n`;
+        const role = isMaintainer(comment.author_association) ? " · maintainer" : "";
+        const prefix = `${shown === 0 ? "\n\n## Comments" : ""}\n\n[${author}](${url}#issuecomment-${comment.id})${role}\n\n`;
         const commentBody = comment.body?.trim() ?? "";
         const available = Math.min(COMMENT_LIMIT, PAGE_LIMIT - content.length - prefix.length);
         if (available < 80) break;

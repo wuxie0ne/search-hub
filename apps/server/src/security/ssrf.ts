@@ -1,3 +1,4 @@
+import type { PageLoaderResult, PageValidators } from "../app/page-cache.js";
 import { fetchGithubRepository } from "./github-repository.js";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { addAbortListener } from "node:events";
@@ -252,7 +253,14 @@ export async function requestPublicHttp(options: {
           current,
           {
             method: options.method ?? "GET",
-            headers: options.headers,
+            headers:
+              redirects && options.headers
+                ? Object.fromEntries(
+                    Object.entries(options.headers).filter(
+                      ([name]) => !/^if-(none-match|modified-since)$/i.test(name)
+                    )
+                  )
+                : options.headers,
             lookup,
             signal
           },
@@ -565,12 +573,13 @@ function readPageRepresentation(res: HttpResult): Omit<FetchedPage, "fetchedAt">
 export async function fetchPublicText(
   url: string,
   options: ExtractionServices & {
+    validators?: PageValidators;
     pages?: string;
     maxCharacters?: number;
     timeoutMs: number;
     signal?: AbortSignal;
   }
-): Promise<FetchedPage & { truncated: boolean }> {
+): Promise<PageLoaderResult & { truncated: boolean }> {
   const source = validatePublicUrl(url);
   const deadline = AbortSignal.timeout(options.timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
@@ -621,8 +630,13 @@ export async function fetchPublicText(
       truncated
     };
   }
-  const requestPage = (target: string, headers: Record<string, string>, signal?: AbortSignal) =>
-    requestPublicHttp({
+  let noStore = false;
+  const requestPage = async (
+    target: string,
+    headers: Record<string, string>,
+    signal?: AbortSignal
+  ) => {
+    const response = await requestPublicHttp({
       url: target,
       headers,
       timeoutMs: options.timeoutMs,
@@ -638,6 +652,14 @@ export async function fetchPublicText(
           throw unsupportedPayload("pdf", contentType, finalUrl);
       }
     });
+    if (
+      /\b(?:no-store|private|no-cache)\b|\bmax-age\s*=\s*0\b/i.test(
+        response.headers["cache-control"] ?? ""
+      )
+    )
+      noStore = true;
+    return response;
+  };
   const rawGithubUrl = toGithubRawUrl(source.toString());
   if (rawGithubUrl) {
     try {
@@ -645,7 +667,7 @@ export async function fetchPublicText(
       const contentType = readMediaType(rawRes.headers["content-type"]);
       if (rawRes.status >= 200 && rawRes.status < 300) {
         const kind = sniffPayload(rawRes.body, contentType, rawRes.url);
-        if (kind === "pdf") return readPdf(rawRes);
+        if (kind === "pdf") return { ...(await readPdf(rawRes)), noStore };
         if (kind === "binary") throw unsupportedPayload(kind, contentType, rawRes.url);
         if (kind !== "html") {
           const sourceText = rawRes.body.toString("utf8");
@@ -659,6 +681,7 @@ export async function fetchPublicText(
           const truncated = limit !== undefined ? rawText.length > limit : false;
           return {
             url: rawRes.url,
+            noStore,
             ...(repoTitle ? { title: repoTitle } : {}),
             ...(contentType ? { contentType } : {}),
             kind,
@@ -680,13 +703,40 @@ export async function fetchPublicText(
   }
 
   const target = source.toString();
-  const originalResponse = await requestPage(target, DEFAULT_FETCH_HEADERS, signal);
+  const originalResponse = await requestPage(
+    target,
+    {
+      ...DEFAULT_FETCH_HEADERS,
+      ...(options.validators?.etag ? { "If-None-Match": options.validators.etag } : {}),
+      ...(options.validators?.lastModified
+        ? { "If-Modified-Since": options.validators.lastModified }
+        : {})
+    },
+    signal
+  );
+  const { etag, "last-modified": lastModified } = originalResponse.headers;
+  const validators =
+    etag || lastModified
+      ? { validators: { ...(etag ? { etag } : {}), ...(lastModified ? { lastModified } : {}) } }
+      : {};
+  if (originalResponse.status === 304 && options.validators && originalResponse.url === target) {
+    return {
+      url: target,
+      kind: "text",
+      content: "",
+      truncated: false,
+      fetchedAt: new Date().toISOString(),
+      notModified: true,
+      noStore,
+      ...validators
+    };
+  }
   const media = readMediaType(originalResponse.headers["content-type"]);
   if (
     originalResponse.status === 200 &&
     sniffPayload(originalResponse.body, media, originalResponse.url) === "pdf"
   ) {
-    return readPdf(originalResponse);
+    return { ...(await readPdf(originalResponse)), noStore, ...validators };
   }
   const original = readPageRepresentation(originalResponse);
   let page = original;
@@ -816,6 +866,10 @@ export async function fetchPublicText(
   const limit = options.maxCharacters;
   return {
     ...improved,
+    ...(noStore ? { noStore } : {}),
+    ...(page === original && improved === base && originalResponse.url === target
+      ? validators
+      : {}),
     content: improved.content.slice(0, limit),
     truncated: limit !== undefined && improved.content.length > limit
   };

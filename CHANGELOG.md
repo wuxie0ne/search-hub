@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Added
 
+- Search quality diagnostics, source labels, bounded automatic follow-ups and query-focused page excerpts.
+- Version-aware documentation discovery, GitHub compare and PR file views, conditional page validation and labelled stale fallback.
+
 - Select sections, tables, code blocks or links in the reading workbench and API. Discover documentation from a site's llms.txt and sitemap.xml.
 - Select an MCP tool profile and inspect recent reads in a bounded, in-memory admin panel.
 

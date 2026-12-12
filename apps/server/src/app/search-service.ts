@@ -1,3 +1,4 @@
+import { loadPage } from "./page-cache.js";
 import { QualityStats } from "./quality-stats.js";
 import { ReadTrace } from "./read-trace.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -325,14 +326,16 @@ export class SearchService {
     let cached: FetchedPage;
     let cacheHit = false;
     try {
-      ({ value: cached, cacheHit } = await this.#fetchCache.load<FetchedPage>(
+      ({ value: cached, cacheHit } = await loadPage(
+        this.#fetchCache,
         key,
-        3600,
-        (sharedSignal) =>
+        url,
+        (sharedSignal, validators) =>
           this.#readLimit.run(sharedSignal, async () => {
             if (options.discover)
               return discover(url, options.discoveryQuery ?? "", sharedSignal, requestPublicHttp);
             const { truncated: _, ...page } = await fetchPublicText(url, {
+              ...(validators ? { validators } : {}),
               timeoutMs: this.#config.PROVIDER_TIMEOUT_MS,
               ...(options.pages ? { pages: options.pages } : {}),
               ...(this.#config.SEARCHHUB_RENDER_ENDPOINT

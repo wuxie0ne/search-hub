@@ -110,3 +110,9 @@ Open Request Logs to inspect a bounded sample of search, read and snapshot event
 Run `pnpm exec tsx scripts/search-quality-report.ts --db data/searchhub.db` locally for read-only aggregates. Add `--since 2026-12-13T00:00:00+08:00` to compare earlier and later traffic. Exact repeat counts use a five-minute window per token. Reformulations are a heuristic based on overlap with the previous query. Anonymous traffic shares one scope. Missing query text does not count toward the repeat denominator.
 
 An unreadable credential is excluded from routing without changing its database status. Test it in the provider drawer. If the test reports `credential_decrypt_failed`, check that the configured encryption key matches the database before re-entering the provider key.
+
+### Freshness and GitHub access
+
+Ordinary searches cache for five minutes. News and freshness-filtered searches cache for 90 seconds. Default page freshness is one hour, documentation six hours, versioned documentation one day, GitHub issues and pull requests five minutes and full commit hashes seven days. Cache eviction can occur earlier. Direct page reads can use ETag or Last-Modified validators on the same URL. Explicit refresh bypasses freshness and propagates errors. On transient failures the service can serve a marked `stale_cache` copy for up to an hour. Check `fetchedAt` before relying on time-sensitive content.
+
+Public GitHub reading works anonymously. Optionally configure a dedicated `SEARCHHUB_GITHUB_TOKEN` with public read-only access in the server environment. Never use a personal token with access to private repositories. SearchHub checks public repository metadata anonymously before authenticated follow-up API requests. Release endpoints remain anonymous. An exhausted anonymous quota can still prevent verification. GitHub responses are untrusted content.
