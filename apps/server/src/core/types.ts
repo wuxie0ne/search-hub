@@ -64,6 +64,12 @@ export const FetchRequestSchema = z
     url: z.url(),
     maxCharacters: z.number().int().min(200).max(100_000).default(12_000),
     offset: z.number().int().min(0).default(0),
+    refresh: z.boolean().optional(),
+    find: z.string().trim().min(1).max(200).optional(),
+    maxMatches: z.number().int().min(1).max(20).optional(),
+    contextCharacters: z.number().int().min(0).max(2000).optional(),
+    startLine: z.number().int().min(1).max(2000000).optional(),
+    endLine: z.number().int().min(1).max(2000000).optional(),
     headingsOnly: z
       .boolean()
       .default(false)
@@ -140,6 +146,7 @@ export interface AttemptRecord {
 }
 
 export interface SearchResponse {
+  readonly searchId?: string;
   readonly requestId: string;
   readonly status: "success" | "partial" | "empty";
   readonly results: readonly SearchResult[];
@@ -185,9 +192,20 @@ export interface FetchResponse extends FetchedPage {
   readonly truncated: boolean;
   readonly nextOffset: number | null;
   readonly cacheHit: boolean;
+  readonly matches?: readonly { offset: number; content: string; heading?: string }[];
   readonly headings?: readonly FetchHeading[];
   readonly headingsTruncated?: boolean;
 }
 
 export const ApiScopeSchema = z.enum(["search:read", "fetch:read", "providers:read"]);
 export type ApiScope = z.infer<typeof ApiScopeSchema>;
+
+export const SearchContentSchema = z
+  .object({
+    searchId: z.string().min(1).max(128),
+    resultIndex: z.number().int().min(1).max(50),
+    maxCharacters: FetchRequestSchema.shape.maxCharacters,
+    offset: FetchRequestSchema.shape.offset
+  })
+  .strict();
+export type SearchContentRequest = z.infer<typeof SearchContentSchema>;

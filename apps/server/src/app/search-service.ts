@@ -2,7 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { Logger } from "pino";
 import type { AppConfig } from "../config.js";
-import { indexMarkdownHeadings } from "../core/markdown-headings.js";
+import { selectText } from "../core/select-text.js";
+import { SearchSnapshots } from "./snapshots.js";
+import type { SearchContentRequest, FetchRequest } from "../core/types.js";
 import {
   ProviderError,
   type AttemptRecord,
@@ -94,6 +96,7 @@ export function summarizeProviderStatus(items: readonly ProviderStatusItem[]): {
 }
 
 export class SearchService {
+  readonly #snapshots = new SearchSnapshots();
   readonly #router: SearchRouter;
   readonly #db: AppDatabase;
   readonly #fetchCache: TtlCache;
@@ -175,7 +178,8 @@ export class SearchService {
       return {
         requestId,
         status,
-        ...result
+        ...result,
+        searchId: this.#snapshots.create(result.results, access)
       };
     } catch (error) {
       const latencyMs = Math.round(performance.now() - startedAt);
@@ -200,36 +204,64 @@ export class SearchService {
     }
   }
 
+  async getSearchContent(input: SearchContentRequest, access: SearchAccess, signal?: AbortSignal) {
+    const item = this.#snapshots.get(input.searchId, input.resultIndex, access);
+    if (!item) return null;
+    if (!item.content)
+      return {
+        ...(await this.fetch(item.url, input.maxCharacters, signal, input.offset)),
+        source: "fetch"
+      };
+    const offset = Math.min(input.offset, item.content.length);
+    const content = item.content.slice(offset, offset + input.maxCharacters);
+    const truncated = offset + content.length < item.content.length;
+    return {
+      source: "provider",
+      url: item.url,
+      title: item.title,
+      content,
+      offset,
+      totalLength: item.content.length,
+      truncated,
+      nextOffset: truncated ? offset + content.length : null
+    };
+  }
+
   async fetch(
     url: string,
     maxCharacters: number,
     signal?: AbortSignal,
     offset = 0,
-    headingsOnly = false
+    headingsOnly = false,
+    options: Partial<FetchRequest> = {}
   ): Promise<FetchResponse> {
     const startedAt = performance.now();
     const key = `fetch:v4:${createHash("sha256").update(url).digest("hex")}`;
-    let cached = this.#fetchCache.get<FetchedPage>(key);
-    const cacheHit = Boolean(cached);
-
-    if (!cached) {
-      try {
-        const { truncated: _truncated, ...page } = await fetchPublicText(url, {
-          timeoutMs: this.#config.PROVIDER_TIMEOUT_MS,
-          ...(signal ? { signal } : {})
-        });
-        cached = page;
-        this.#fetchCache.set(key, cached, 3_600);
-      } catch (error) {
-        this.#logger?.debug({
-          event: "fetch",
-          status: "error",
-          cacheHit,
-          errorCode: error instanceof FetchError ? error.code : "fetch_failed",
-          latencyMs: Math.round(performance.now() - startedAt)
-        });
-        throw error;
-      }
+    let cached: FetchedPage;
+    let cacheHit = false;
+    try {
+      ({ value: cached, cacheHit } = await this.#fetchCache.load<FetchedPage>(
+        key,
+        3600,
+        async (sharedSignal) => {
+          const { truncated: _, ...page } = await fetchPublicText(url, {
+            timeoutMs: this.#config.PROVIDER_TIMEOUT_MS,
+            signal: sharedSignal
+          });
+          return page;
+        },
+        signal,
+        options.refresh
+      ));
+    } catch (error) {
+      this.#logger?.debug({
+        event: "fetch",
+        status: "error",
+        cacheHit,
+        errorCode: error instanceof FetchError ? error.code : "fetch_failed",
+        latencyMs: Math.round(performance.now() - startedAt)
+      });
+      throw error;
     }
     this.#logger?.debug({
       event: "fetch",
@@ -240,34 +272,7 @@ export class SearchService {
       latencyMs: Math.round(performance.now() - startedAt)
     });
 
-    const totalLength = cached.content.length;
-    if (headingsOnly) {
-      return {
-        ...cached,
-        ...indexMarkdownHeadings(cached.content),
-        content: "",
-        offset: 0,
-        totalLength,
-        truncated: false,
-        nextOffset: null,
-        cacheHit
-      };
-    }
-
-    const safeOffset = Math.min(Math.max(0, offset), totalLength);
-    const content = cached.content.slice(safeOffset, safeOffset + maxCharacters);
-    const truncated = safeOffset + content.length < totalLength;
-    const nextOffset = truncated ? safeOffset + content.length : null;
-
-    return {
-      ...cached,
-      content,
-      offset: safeOffset,
-      totalLength,
-      truncated,
-      nextOffset,
-      cacheHit
-    };
+    return selectText(cached, cacheHit, { ...options, offset, maxCharacters, headingsOnly });
   }
 
   async capabilities(allowedProviders?: readonly string[]) {

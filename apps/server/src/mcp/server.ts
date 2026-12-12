@@ -17,6 +17,7 @@ import {
 import { truncateSnippet } from "../core/normalizer.js";
 import {
   FetchRequestSchema,
+  SearchContentSchema,
   FreshnessSchema,
   SearchIntentSchema,
   SearchRequestSchema,
@@ -29,7 +30,7 @@ import { describeFetchError } from "../security/fetch-diagnostics.js";
 const SERVER_INSTRUCTIONS = `SearchHub is your web search and page fetch gateway.
 - Start with search_web (one query) or search_many (2-5 parallel sub-queries); no need to call get_capabilities/get_provider_status first.
 - Filters (language, region, freshness, domains) are best-effort unless strictFilters=true; check ignoredFilters.
-- On failure inspect attempts/skippedByFilter diagnostics, relax filters, or fetch known authoritative URLs with fetch_url/fetch_many instead of blindly retrying.
+- On failure inspect attempts/skippedByFilters diagnostics, relax filters, or fetch known authoritative URLs with fetch_url/fetch_many instead of blindly retrying.
 - Read public HTML/Markdown/text with fetch_url/fetch_many. For long pages use headingsOnly=true then pass a heading offset; follow nextOffset, qualityNotes, hint and alternates. Prefer HTML or the abstract page for arXiv.`;
 
 interface AuthExtra {
@@ -158,6 +159,7 @@ export function formatMcpSearchResponse(
   }
   return {
     requestId: res.requestId,
+    searchId: res.searchId,
     status: res.status,
     providersUsed: res.providersUsed,
     deduplicatedCount: res.deduplicatedCount,
@@ -342,6 +344,40 @@ export function createMcpServer(
   );
 
   server.registerTool(
+    "get_search_content",
+    {
+      title: "Read a search result",
+      description:
+        "Use searchId and 1-based resultIndex. Reads saved provider text or fetches the URL. Follow nextOffset for more.",
+      inputSchema: SearchContentSchema.shape,
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+    },
+    async (params, extra) => {
+      const auth = extra as unknown as AuthExtra;
+      requireScope(auth, "search:read");
+      requireScope(auth, "fetch:read");
+      const denied = checkMcpQuota(auth, enforceQuota, 1);
+      if (denied) return denied;
+      try {
+        const page = await searchService.getSearchContent(
+          params,
+          accessFromExtra(auth),
+          auth.signal
+        );
+        return page
+          ? jsonResult(page)
+          : errorResult({
+              errorCode: "not_found",
+              error: "Result unavailable or expired. Search again."
+            });
+      } catch (error) {
+        const { code, message, details } = describeFetchError(error);
+        return errorResult({ errorCode: code, error: message, ...details });
+      }
+    }
+  );
+
+  server.registerTool(
     "fetch_url",
     {
       title: "Fetch public URL content",
@@ -361,7 +397,8 @@ export function createMcpServer(
           params.maxCharacters,
           authExtra.signal,
           params.offset,
-          params.headingsOnly
+          params.headingsOnly,
+          params
         );
         return jsonResult(out);
       } catch (error) {

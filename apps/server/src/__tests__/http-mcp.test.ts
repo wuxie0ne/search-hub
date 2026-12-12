@@ -144,7 +144,14 @@ describe("HTTP API integration", () => {
       });
       expect(outline.status).toBe(200);
       expect(await outline.json()).toMatchObject({ content: "", headings });
-      expect(mockFetch).toHaveBeenCalledWith(url, 12_000, expect.any(AbortSignal), 0, true);
+      expect(mockFetch).toHaveBeenCalledWith(
+        url,
+        12_000,
+        expect.any(AbortSignal),
+        0,
+        true,
+        expect.objectContaining({ url, headingsOnly: true })
+      );
     } finally {
       mockFetch.mockRestore();
     }
@@ -219,6 +226,16 @@ describe("HTTP API integration", () => {
         "Body 1"
       );
 
+      const read = await mcpClient.callTool({
+        name: "get_search_content",
+        arguments: { searchId: compactWithContentData.searchId, resultIndex: 1, offset: 2 }
+      });
+      expect(read.structuredContent).toMatchObject({
+        source: "provider",
+        content: "dy 1",
+        offset: 2,
+        nextOffset: null
+      });
       const verboseRes = await mcpClient.callTool({
         name: "search_web",
         arguments: { query: "verbose test", maxResults: 3, includeContent: true, verbose: true }

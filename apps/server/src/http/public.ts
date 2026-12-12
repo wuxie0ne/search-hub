@@ -8,6 +8,7 @@ import {
 } from "../app/search-service.js";
 import {
   FetchRequestSchema,
+  SearchContentSchema,
   FreshnessSchema,
   SearchIntentSchema,
   SearchRequestSchema,
@@ -202,6 +203,33 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
     }
   );
 
+  app.post(
+    "/search/content",
+    requireTokenScope(container, "search:read", { skipQuota: true }),
+    async (c) => {
+      const token = c.get("apiToken")!;
+      if (!token.scopes.includes("fetch:read"))
+        return jsonError(c, 403, "forbidden", "Requires fetch:read");
+      const parsed = SearchContentSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return jsonError(c, 400, "validation_error", "Invalid result selection");
+      const quota = enforceTokenLimits(container, token, 1);
+      if (!quota.allowed) return jsonError(c, 429, quota.code, quota.message);
+      try {
+        const result = await container.searchService.getSearchContent(
+          parsed.data,
+          { apiTokenId: token.id, allowedProviders: token.allowedProviders },
+          c.req.raw.signal
+        );
+        return result
+          ? c.json(result)
+          : jsonError(c, 404, "not_found", "Result unavailable or expired");
+      } catch (error) {
+        const { code, message, details } = describeFetchError(error);
+        return jsonError(c, 502, code, message, details);
+      }
+    }
+  );
+
   app.post("/fetch", requireTokenScope(container, "fetch:read"), async (c) => {
     const body = await c.req.json().catch(() => null);
     const parsed = FetchRequestSchema.safeParse(body);
@@ -214,7 +242,8 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
         parsed.data.maxCharacters,
         c.req.raw.signal,
         parsed.data.offset,
-        parsed.data.headingsOnly
+        parsed.data.headingsOnly,
+        parsed.data
       );
       return c.json({ requestId: c.get("requestId"), ...page });
     } catch (error) {
