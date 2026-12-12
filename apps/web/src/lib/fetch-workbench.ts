@@ -114,9 +114,7 @@ export function buildFetchPayload(form: FetchForm): FetchRequestPayload {
     headingsOnly: form.headingsOnly
   };
   if (pages) payload.pages = pages;
-  {
-    payload.offset = Math.max(0, Math.floor(Number.isFinite(form.offset) ? form.offset : 0));
-  }
+  payload.offset = Math.max(0, Math.floor(Number.isFinite(form.offset) ? form.offset : 0));
   const find = form.find.trim();
   if (find) payload.find = find;
   if (form.refresh) payload.refresh = true;

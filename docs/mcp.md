@@ -85,3 +85,7 @@ Pi client configuration has changed across versions. The template uses the commo
 - `400 Missing or unknown MCP session`: send initialize first and reuse the returned `Mcp-Session-Id` header.
 - `unsupported_filters`: choose an adapter that declares support; SearchHub intentionally does not drop requested filters.
 - No results: check provider enablement, circuit state, key availability, and error codes before repeating a query.
+
+## GitHub sources
+
+Use a public repository URL to read metadata and a README preview. Directory trees, releases, individual release tags and commit pages have bounded Markdown views. A commit preview includes a limited file list and at most three patch snippets. Follow links to the original files for complete code. Blob URLs use raw text. GitHub's public API may limit requests independently of the gateway. Inspect `qualityNotes` for missing sections and `retryAfterSec` when available.

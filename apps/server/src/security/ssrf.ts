@@ -1,3 +1,4 @@
+import { fetchGithubRepository } from "./github-repository.js";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { addAbortListener } from "node:events";
 import { request as httpRequest, type IncomingMessage } from "node:http";
@@ -597,7 +598,17 @@ export async function fetchPublicText(
     throw unsupportedPayload("pdf", media, originalResponse.url);
   };
 
-  const discussion = await fetchGithubDiscussion(source, options, requestPublicHttp);
+  const discussion =
+    (await fetchGithubDiscussion(source, { ...options, signal }, requestPublicHttp)) ??
+    (await fetchGithubRepository(
+      source,
+      { timeoutMs: options.timeoutMs, signal },
+      requestPublicHttp
+    ).catch((error) => {
+      if (signal.aborted || (error instanceof FetchError && error.code === "rate_limited"))
+        throw error;
+      return null;
+    }));
   if (discussion) {
     const limit = options.maxCharacters;
     const truncated = limit !== undefined && discussion.content.length > limit;

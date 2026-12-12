@@ -278,7 +278,7 @@ async function copyPreview() {
       </section>
 
       <section
-        v-if="!headingsOnly && summary.pageCount > 1"
+        v-if="!headingsOnly && (summary.pageCount > 1 || summary.hasNext || summary.hasPrevious)"
         class="panel flex flex-wrap items-center justify-between gap-2 p-3.5"
       >
         <div class="num text-[12px]" style="color: var(--muted)">

@@ -2,7 +2,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    include: ["apps/server/src/**/*.test.ts", "tests/**/*.test.ts"],
+    include: ["apps/server/src/**/*.test.ts", "apps/web/tests/**/*.test.ts", "tests/**/*.test.ts"],
     environment: "node",
     coverage: {
       provider: "v8",
