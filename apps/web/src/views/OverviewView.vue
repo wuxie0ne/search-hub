@@ -18,8 +18,14 @@ interface OverviewData {
   stats24h: {
     totalRequests: number;
     successRate: number;
+    emptyRate: number;
+    partialRate: number;
+    fallbackRate: number;
     cacheHitRate: number;
     avgLatencyMs: number;
+    p50LatencyMs: number;
+    p95LatencyMs: number;
+    avgUpstreamAttempts: number;
   };
 }
 
@@ -119,6 +125,16 @@ async function copySnippet() {
   toast.success("配置已复制到剪贴板");
 }
 
+function formatRate(rate: number): string {
+  return `${Math.round(rate * 100)}%`;
+}
+
+function formatAttempts(value: number): string {
+  return Number.isInteger(value)
+    ? String(value)
+    : value.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+}
+
 onMounted(load);
 </script>
 
@@ -153,19 +169,56 @@ onMounted(load);
           overview.stats24h.totalRequests
         }}</span>
         <span class="num text-[12px]" style="color: var(--muted)">
-          成功率 {{ Math.round(overview.stats24h.successRate * 100) }}%
+          成功率 {{ formatRate(overview.stats24h.successRate) }}
         </span>
       </article>
 
       <article class="panel flex flex-col gap-1.5 p-4">
-        <span class="text-[12px] font-medium" style="color: var(--muted)">平均响应耗时</span>
+        <span class="text-[12px] font-medium" style="color: var(--muted)">响应耗时 P50</span>
         <span class="num text-[26px] font-bold tracking-tight"
-          >{{ overview.stats24h.avgLatencyMs }}ms</span
+          >{{ overview.stats24h.p50LatencyMs }}ms</span
         >
         <span class="num text-[12px]" style="color: var(--muted)">
-          缓存命中率 {{ Math.round(overview.stats24h.cacheHitRate * 100) }}%
+          P95 {{ overview.stats24h.p95LatencyMs }}ms · 缓存命中
+          {{ formatRate(overview.stats24h.cacheHitRate) }}
         </span>
       </article>
+    </section>
+
+    <section v-if="overview" class="panel flex flex-col gap-3 p-4">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <span class="text-[12px] font-medium" style="color: var(--muted)">24h 路由质量</span>
+        <span class="text-[11.5px]" style="color: var(--muted)">
+          渠道尝试和失败后成功率仅统计未命中缓存的请求
+        </span>
+      </div>
+      <div class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+        <div class="flex flex-col gap-0.5">
+          <span class="text-[11.5px]" style="color: var(--muted)">平均渠道尝试次数</span>
+          <span class="num text-[15px] font-semibold">
+            {{ formatAttempts(overview.stats24h.avgUpstreamAttempts) }}
+            <span class="text-[11.5px] font-normal" style="color: var(--muted)">次/请求</span>
+          </span>
+        </div>
+        <div class="flex flex-col gap-0.5">
+          <span class="text-[11.5px]" style="color: var(--muted)">失败后成功率</span>
+          <span class="num text-[15px] font-semibold">
+            {{ formatRate(overview.stats24h.fallbackRate) }}
+          </span>
+        </div>
+        <div class="flex flex-col gap-0.5">
+          <span class="text-[11.5px]" style="color: var(--muted)">部分成功率</span>
+          <span class="num text-[15px] font-semibold">
+            {{ formatRate(overview.stats24h.partialRate) }}
+          </span>
+        </div>
+        <div class="flex flex-col gap-0.5">
+          <span class="text-[11.5px]" style="color: var(--muted)">空结果率</span>
+          <span class="num text-[15px] font-semibold">
+            {{ formatRate(overview.stats24h.emptyRate) }}
+          </span>
+        </div>
+      </div>
     </section>
 
     <div v-else-if="loading" class="panel p-8 text-center text-[13px]" style="color: var(--muted)">

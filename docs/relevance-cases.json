@@ -1,0 +1,587 @@
+{
+  "version": 1,
+  "description": "Synthetic labeled regression fixtures. Links and snippets are illustrative and must not be treated as verified sources. Each input list was rotated by its case index to vary the initial rank of useful hits. Grades 0–3 run from irrelevant to authoritative.",
+  "cases": [
+    {
+      "id": "node24-lookup-array",
+      "query": "Node.js 24 net.connect lookup options all true Invalid IP address",
+      "topic": "error_debug",
+      "officialDomains": [
+        "nodejs.org"
+      ],
+      "results": [
+        {
+          "title": "Node.js tutorial: networking basics for beginners",
+          "url": "https://medium.com/@devtips/nodejs-networking-basics?utm_source=feed",
+          "snippet": "A beginner introduction to Node.js sockets and networking.",
+          "grade": 1
+        },
+        {
+          "title": "net.connect lookup all true returns Invalid IP address",
+          "url": "https://stackoverflow.com/questions/79123456/net-connect-lookup-all-true",
+          "snippet": "Node.js 24 net.connect passes { all: true } to lookup; returning a string causes Invalid IP address.",
+          "grade": 2
+        },
+        {
+          "title": "net.createConnection options and custom lookup | Node.js API",
+          "url": "https://nodejs.org/api/net.html",
+          "snippet": "When lookup is called with all: true, return an array of { address, family }. Otherwise Node.js rejects the result with Invalid IP address.",
+          "grade": 3,
+          "official": true
+        },
+        {
+          "title": "Why does my Node socket fail?",
+          "url": "https://www.reddit.com/r/node/comments/abc123/why_does_my_socket_fail",
+          "snippet": "Discussion thread about generic Node.js networking failures.",
+          "grade": 0
+        },
+        {
+          "title": "Node.js tutorial: networking basics for beginners",
+          "url": "https://medium.com/@devtips/nodejs-networking-basics",
+          "snippet": "Duplicate article without tracking parameters.",
+          "grade": 1
+        },
+        {
+          "title": "BUG: lookup options all true breaks net.connect in Node 24",
+          "url": "https://github.com/nodejs/node/issues/55231",
+          "snippet": "Issue report: Node.js 24 net.connect custom lookup options all true returns Invalid IP address.",
+          "grade": 2,
+          "official": true
+        }
+      ]
+    },
+    {
+      "id": "vue-tsc-vmodel-property",
+      "query": "vue-tsc v-model reactive Property value does not exist",
+      "topic": "error_debug",
+      "officialDomains": [
+        "vuejs.org",
+        "github.com"
+      ],
+      "results": [
+        {
+          "title": "Property value does not exist on reactive v-model type",
+          "url": "https://github.com/vuejs/core/issues/11842",
+          "snippet": "vue-tsc reports Property value does not exist when v-model is bound to a reactive object.",
+          "grade": 3,
+          "official": true
+        },
+        {
+          "title": "Component v-model | Vue.js",
+          "url": "https://vuejs.org/guide/components/v-model.html",
+          "snippet": "Official Vue documentation for v-model with reactive component state.",
+          "grade": 2,
+          "official": true
+        },
+        {
+          "title": "vue-tsc Property value does not exist on reactive object",
+          "url": "https://stackoverflow.com/questions/79012345/vue-tsc-reactive-property",
+          "snippet": "TypeScript error when v-model binds a reactive object property in Vue.",
+          "grade": 2
+        },
+        {
+          "title": "Vue decorators inspiration board",
+          "url": "https://www.pinterest.com/pin/123456789",
+          "snippet": "UI inspiration images for Vue dashboards.",
+          "grade": 0
+        },
+        {
+          "title": "Reactive Vue state patterns",
+          "url": "https://dev.to/example/reactive-vue-state-patterns",
+          "snippet": "Patterns for reactive state, without the vue-tsc Property value error.",
+          "grade": 1
+        },
+        {
+          "title": "Vue reactive forms without vue-tsc errors",
+          "url": "https://medium.com/@frontend/vue-reactive-forms-guide",
+          "snippet": "General guide to reactive forms and v-model in Vue.",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "hono-mcp-streamable-http",
+      "query": "Hono StreamableHTTPServerTransport Node.js MCP server",
+      "topic": "api_docs",
+      "officialDomains": [
+        "modelcontextprotocol.io",
+        "hono.dev",
+        "github.com"
+      ],
+      "results": [
+        {
+          "title": "Hono Node.js adapter | Hono",
+          "url": "https://hono.dev/docs/guides/nodejs",
+          "snippet": "Official Hono documentation for running a Node.js server.",
+          "grade": 2,
+          "official": true
+        },
+        {
+          "title": "MCP server live coding video",
+          "url": "https://www.youtube.com/watch?v=abc123",
+          "snippet": "Video tutorial covering MCP server basics.",
+          "grade": 0
+        },
+        {
+          "title": "Minimal MCP server example",
+          "url": "https://dev.to/example/minimal-mcp-server",
+          "snippet": "Short example server using Node.js.",
+          "grade": 1
+        },
+        {
+          "title": "StreamableHTTPServerTransport usage examples",
+          "url": "https://github.com/modelcontextprotocol/typescript-sdk/blob/main/examples/streamable-http.ts",
+          "snippet": "Official TypeScript SDK example wiring StreamableHTTPServerTransport with a HTTP server.",
+          "grade": 2,
+          "official": true
+        },
+        {
+          "title": "Building an MCP server with Hono",
+          "url": "https://medium.com/@backend/building-mcp-server-hono",
+          "snippet": "A blog walkthrough of Node.js MCP server setup.",
+          "grade": 1
+        },
+        {
+          "title": "Streamable HTTP transport | Model Context Protocol",
+          "url": "https://modelcontextprotocol.io/specification/2025-03-26/basic/transports",
+          "snippet": "Official MCP specification for StreamableHTTPServerTransport over HTTP.",
+          "grade": 3,
+          "official": true
+        }
+      ]
+    },
+    {
+      "id": "drizzle-sqlite-migrations",
+      "query": "drizzle-kit migrations generate sqlite foreign keys official documentation",
+      "topic": "api_docs",
+      "officialDomains": [
+        "orm.drizzle.team",
+        "github.com"
+      ],
+      "results": [
+        {
+          "title": "Getting started with Drizzle ORM",
+          "url": "https://medium.com/@data/getting-started-drizzle",
+          "snippet": "A general introduction to Drizzle ORM.",
+          "grade": 1
+        },
+        {
+          "title": "How to generate Drizzle migrations for SQLite",
+          "url": "https://stackoverflow.com/questions/78901234/drizzle-kit-sqlite-migrations",
+          "snippet": "drizzle-kit generate command for SQLite migrations with foreign keys.",
+          "grade": 2
+        },
+        {
+          "title": "Database migration checklist",
+          "url": "https://dev.to/example/database-migration-checklist",
+          "snippet": "Generic migration checklist for application teams.",
+          "grade": 0
+        },
+        {
+          "title": "SQLite foreign keys tutorial",
+          "url": "https://www.tutorialspoint.com/sqlite/sqlite_foreign_keys.htm",
+          "snippet": "Generic SQLite foreign key tutorial.",
+          "grade": 0
+        },
+        {
+          "title": "Migrations | Drizzle ORM",
+          "url": "https://orm.drizzle.team/docs/migrations",
+          "snippet": "Official drizzle-kit documentation: generate migrations for SQLite, including foreign keys.",
+          "grade": 3,
+          "official": true
+        },
+        {
+          "title": "Drizzle migrations with SQLite foreign keys",
+          "url": "https://github.com/drizzle-team/drizzle-orm/discussions/2456",
+          "snippet": "Discussion about drizzle-kit generate and SQLite foreign key migrations.",
+          "grade": 2,
+          "official": true
+        }
+      ]
+    },
+    {
+      "id": "vite8-rolldown-changelog",
+      "query": "Vite 8 rolldownOptions codeSplitting changelog",
+      "topic": "version_release",
+      "officialDomains": [
+        "vitejs.dev",
+        "github.com"
+      ],
+      "results": [
+        {
+          "title": "Vite 8 setup video",
+          "url": "https://www.youtube.com/watch?v=vite8setup",
+          "snippet": "Video about installing Vite.",
+          "grade": 0
+        },
+        {
+          "title": "Vite build config notes",
+          "url": "https://dev.to/example/vite-build-config-notes",
+          "snippet": "Notes on rolldownOptions and codeSplitting configuration.",
+          "grade": 1
+        },
+        {
+          "title": "Vite 5 build optimization tips",
+          "url": "https://medium.com/@frontend/vite-5-build-optimization",
+          "snippet": "Older Vite 5 build configuration advice.",
+          "grade": 0
+        },
+        {
+          "title": "Vite 8 changelog",
+          "url": "https://vitejs.dev/changelog",
+          "snippet": "Official Vite 8 changelog covering rolldownOptions and codeSplitting.",
+          "grade": 3,
+          "official": true
+        },
+        {
+          "title": "Vite 8.0.0 release notes",
+          "url": "https://github.com/vitejs/vite/releases/tag/v8.0.0",
+          "snippet": "Release notes for Vite 8, including rolldownOptions and codeSplitting changes.",
+          "grade": 2,
+          "official": true
+        },
+        {
+          "title": "Understanding Vite code splitting",
+          "url": "https://dev.to/example/vite-code-splitting",
+          "snippet": "General explanation of code splitting concepts.",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "python314-release",
+      "query": "Python 3.14 release date new features",
+      "topic": "version_release",
+      "officialDomains": [
+        "python.org"
+      ],
+      "results": [
+        {
+          "title": "Python 3.14 mirror discussion",
+          "url": "https://github.com/python/cpython/issues/99887",
+          "snippet": "Issue discussion mentioning the Python 3.14 release date.",
+          "grade": 1
+        },
+        {
+          "title": "What is new in Python?",
+          "url": "https://answers.yahoo.com/question/index?qid=python314",
+          "snippet": "Community answers about Python releases.",
+          "grade": 0
+        },
+        {
+          "title": "Python 3.14 release notes",
+          "url": "https://docs.python.org/3.14/whatsnew/3.14.html",
+          "snippet": "Official Python 3.14 release date and new features documentation.",
+          "grade": 3,
+          "official": true
+        },
+        {
+          "title": "Python 3.14 new features overview",
+          "url": "https://realpython.com/python314-new-features/",
+          "snippet": "A practical overview of Python 3.14 new features and release date.",
+          "grade": 2
+        },
+        {
+          "title": "Python release schedule thoughts",
+          "url": "https://medium.com/@python/python-release-schedule",
+          "snippet": "Opinion piece about Python release cadence.",
+          "grade": 1
+        },
+        {
+          "title": "Python logo boards",
+          "url": "https://www.pinterest.com/pin/python-logo",
+          "snippet": "Python logo images.",
+          "grade": 0
+        }
+      ]
+    },
+    {
+      "id": "nextjs-hydration-issue",
+      "query": "Next.js hydration failed error issue 51234",
+      "topic": "issue_tracking",
+      "officialDomains": [
+        "github.com",
+        "nextjs.org"
+      ],
+      "results": [
+        {
+          "title": "Fixing hydration errors in Next.js",
+          "url": "https://medium.com/@frontend/fixing-nextjs-hydration",
+          "snippet": "General advice for hydration errors.",
+          "grade": 1
+        },
+        {
+          "title": "Hydration failed because the server rendered HTML didn't match #51234",
+          "url": "https://github.com/vercel/next.js/issues/51234",
+          "snippet": "Issue 51234: hydration failed error reproduction and workaround for Next.js.",
+          "grade": 3,
+          "official": true
+        },
+        {
+          "title": "Hydration error | Next.js",
+          "url": "https://nextjs.org/docs/messages/react-hydration-error",
+          "snippet": "Official Next.js documentation explaining hydration failed errors.",
+          "grade": 2,
+          "official": true
+        },
+        {
+          "title": "Next.js hydration failed error after upgrade",
+          "url": "https://stackoverflow.com/questions/78543210/nextjs-hydration-failed",
+          "snippet": "Stack Overflow answers for the Next.js hydration failed error.",
+          "grade": 2
+        },
+        {
+          "title": "Why does my app break?",
+          "url": "https://www.quora.com/Why-does-my-Next-js-app-break",
+          "snippet": "Generic debugging question.",
+          "grade": 0
+        },
+        {
+          "title": "Next.js rendering notes",
+          "url": "https://dev.to/example/nextjs-rendering-notes",
+          "snippet": "Notes about Next.js server rendering.",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "sqlite-busy-wal",
+      "query": "SQLITE_BUSY database is locked WAL mode",
+      "topic": "error_debug",
+      "officialDomains": [
+        "sqlite.org"
+      ],
+      "results": [
+        {
+          "title": "Write-Ahead Logging | SQLite",
+          "url": "https://sqlite.org/wal.html",
+          "snippet": "Official SQLite WAL mode documentation. SQLITE_BUSY and database is locked behavior is explained.",
+          "grade": 3,
+          "official": true
+        },
+        {
+          "title": "SQLITE_BUSY database is locked with WAL mode",
+          "url": "https://stackoverflow.com/questions/78432109/sqlite-busy-wal-mode",
+          "snippet": "Answers explaining SQLITE_BUSY database is locked under WAL mode.",
+          "grade": 2
+        },
+        {
+          "title": "SQLite performance notes",
+          "url": "https://medium.com/@data/sqlite-performance-notes",
+          "snippet": "General SQLite performance notes.",
+          "grade": 1
+        },
+        {
+          "title": "SQLITE_BUSY handling in a Node.js driver",
+          "url": "https://github.com/WiseLibs/better-sqlite3/issues/1023",
+          "snippet": "Issue about SQLITE_BUSY database is locked when WAL mode is enabled.",
+          "grade": 2,
+          "official": true
+        },
+        {
+          "title": "SQLite tutorial for beginners",
+          "url": "https://dev.to/example/sqlite-tutorial",
+          "snippet": "Beginner SQLite tutorial.",
+          "grade": 0
+        },
+        {
+          "title": "SQLite locking basics",
+          "url": "https://www.javatpoint.com/sqlite-locking",
+          "snippet": "Basic SQLite locking tutorial.",
+          "grade": 0
+        }
+      ]
+    },
+    {
+      "id": "react19-use-hook",
+      "query": "React 19 use hook official documentation",
+      "topic": "api_docs",
+      "officialDomains": [
+        "react.dev"
+      ],
+      "results": [
+        {
+          "title": "Using the React use hook",
+          "url": "https://medium.com/@frontend/react-use-hook",
+          "snippet": "A blog post about the use hook.",
+          "grade": 1
+        },
+        {
+          "title": "React 19 use hook example",
+          "url": "https://stackoverflow.com/questions/78321098/react-19-use-hook",
+          "snippet": "Example usage and answers for the React 19 use hook.",
+          "grade": 2
+        },
+        {
+          "title": "React use hook patterns",
+          "url": "https://dev.to/example/react-use-hook-patterns",
+          "snippet": "Community patterns for the use hook.",
+          "grade": 1
+        },
+        {
+          "title": "React 19 overview video",
+          "url": "https://www.youtube.com/watch?v=react19",
+          "snippet": "Video overview of React 19.",
+          "grade": 0
+        },
+        {
+          "title": "React hooks tutorial",
+          "url": "https://www.w3schools.com/react/react_hooks.asp",
+          "snippet": "Beginner React hooks tutorial.",
+          "grade": 0
+        },
+        {
+          "title": "use – React",
+          "url": "https://react.dev/reference/react/use",
+          "snippet": "Official React 19 documentation for the use hook.",
+          "grade": 3,
+          "official": true
+        }
+      ]
+    },
+    {
+      "id": "rrf-information-retrieval",
+      "query": "Reciprocal Rank Fusion RRF information retrieval algorithm",
+      "topic": "general",
+      "officialDomains": [
+        "dl.acm.org"
+      ],
+      "results": [
+        {
+          "title": "Hybrid search ranking notes",
+          "url": "https://dev.to/example/hybrid-search-ranking",
+          "snippet": "Notes about hybrid search and RRF.",
+          "grade": 1
+        },
+        {
+          "title": "Search ranking discussion",
+          "url": "https://www.reddit.com/r/search/comments/rrf_ranking",
+          "snippet": "Community discussion about rank fusion.",
+          "grade": 0
+        },
+        {
+          "title": "Information retrieval glossary",
+          "url": "https://example.edu/ir-glossary",
+          "snippet": "Glossary entry for reciprocal rank fusion.",
+          "grade": 1
+        },
+        {
+          "title": "Understanding Reciprocal Rank Fusion",
+          "url": "https://medium.com/@search/understanding-rrf",
+          "snippet": "A blog explanation of Reciprocal Rank Fusion and RRF for information retrieval.",
+          "grade": 1
+        },
+        {
+          "title": "Reciprocal Rank Fusion outperforms Condorcet and individual rank learning methods",
+          "url": "https://dl.acm.org/doi/10.1145/1571941.1572114",
+          "snippet": "The original Reciprocal Rank Fusion (RRF) paper for information retrieval algorithm research.",
+          "grade": 3,
+          "official": true
+        },
+        {
+          "title": "RRF algorithm implementation",
+          "url": "https://github.com/example/rrf",
+          "snippet": "Open source implementation of the Reciprocal Rank Fusion algorithm.",
+          "grade": 2
+        }
+      ]
+    },
+    {
+      "id": "chinese-ai-search-gateway",
+      "query": "AI 搜索网关 Tavily Exa 延迟 对比",
+      "topic": "general",
+      "officialDomains": [
+        "tavily.com",
+        "exa.ai"
+      ],
+      "results": [
+        {
+          "title": "AI search gateway benchmarks",
+          "url": "https://github.com/example/ai-search-gateway",
+          "snippet": "Benchmark scripts comparing Tavily and Exa latency.",
+          "grade": 2
+        },
+        {
+          "title": "搜索 API 选型笔记",
+          "url": "https://juejin.cn/post/123456789",
+          "snippet": "AI 搜索网关选型笔记，简单提及 Tavily。",
+          "grade": 1
+        },
+        {
+          "title": "AI 工具推荐合集",
+          "url": "https://www.pinterest.com/pin/ai-tools",
+          "snippet": "AI 工具图片收藏。",
+          "grade": 0
+        },
+        {
+          "title": "Tavily Search API 文档",
+          "url": "https://docs.tavily.com/documentation/api-reference",
+          "snippet": "Tavily Search API 可作为 AI 搜索网关，文档包含与 Exa 的延迟和结果质量对比说明。",
+          "grade": 3,
+          "official": true
+        },
+        {
+          "title": "Exa API 文档",
+          "url": "https://docs.exa.ai/reference/search",
+          "snippet": "Exa 搜索 API 文档，介绍 AI 搜索网关的延迟与检索对比。",
+          "grade": 2,
+          "official": true
+        },
+        {
+          "title": "Tavily 与 Exa 搜索延迟对比",
+          "url": "https://blog.csdn.net/example/article/details/123456",
+          "snippet": "对比 Tavily 和 Exa 的延迟与搜索结果质量。",
+          "grade": 1
+        }
+      ]
+    },
+    {
+      "id": "typescript-satisfies-operator",
+      "query": "TypeScript satisfies operator official documentation",
+      "topic": "api_docs",
+      "officialDomains": [
+        "typescriptlang.org"
+      ],
+      "results": [
+        {
+          "title": "satisfies operator edge cases issue",
+          "url": "https://github.com/microsoft/TypeScript/issues/52345",
+          "snippet": "Issue discussing satisfies operator edge cases.",
+          "grade": 1,
+          "official": true
+        },
+        {
+          "title": "TypeScript satisfies operator explained",
+          "url": "https://medium.com/@typescript/satisfies-operator",
+          "snippet": "A blog explanation of the satisfies operator.",
+          "grade": 1
+        },
+        {
+          "title": "TypeScript 4.9 satisfies operator",
+          "url": "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html",
+          "snippet": "Official TypeScript documentation for the satisfies operator.",
+          "grade": 3,
+          "official": true
+        },
+        {
+          "title": "How to use the TypeScript satisfies operator",
+          "url": "https://stackoverflow.com/questions/78210987/typescript-satisfies-operator",
+          "snippet": "Answers explaining the satisfies operator.",
+          "grade": 2
+        },
+        {
+          "title": "TypeScript satisfies examples",
+          "url": "https://dev.to/example/typescript-satisfies-examples",
+          "snippet": "Community examples using satisfies.",
+          "grade": 1
+        },
+        {
+          "title": "TypeScript tips",
+          "url": "https://www.quora.com/What-are-some-TypeScript-tips",
+          "snippet": "General TypeScript tips.",
+          "grade": 0
+        }
+      ]
+    }
+  ]
+}

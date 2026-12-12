@@ -10,11 +10,48 @@ import { jsonError, requireAdmin, type AppEnv } from "./middleware.js";
 
 const RoutingSettingsSchema = z
   .object({
+    qualityRouting: z.boolean().optional(),
     autoMaxProviders: z.number().int().min(1).max(5).optional(),
     parallelMaxProviders: z.number().int().min(1).max(5).optional(),
     searchTimeoutMs: z.number().int().min(1_000).max(120_000).optional()
   })
   .strict();
+
+function ratio(count: number, total: number): number {
+  return total > 0 ? Number((count / total).toFixed(3)) : 0;
+}
+
+function latencyPercentile(sorted: readonly number[], percentile: number): number {
+  if (sorted.length === 0) return 0;
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * percentile) - 1));
+  return sorted[index] ?? 0;
+}
+
+/**
+ * Summarize one logged search.
+ *
+ * Count dispatched hedges, but exclude open circuits. Recovery means a
+ * later successful upstream attempt followed an earlier failure/timeout.
+ */
+function summarizeAttempts(raw: unknown): { upstreamAttempts: number; fallback: boolean } {
+  if (!Array.isArray(raw)) return { upstreamAttempts: 0, fallback: false };
+  let upstreamAttempts = 0;
+  let sawFailure = false;
+  let fallback = false;
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const status = (item as { status?: unknown }).status;
+    if (typeof status !== "string") continue;
+    if (status === "skipped" && (item as { errorCode?: string }).errorCode !== "timeout") continue;
+    upstreamAttempts += 1;
+    if (status === "failure" || status === "timeout") {
+      sawFailure = true;
+    } else if (sawFailure && status === "success") {
+      fallback = true;
+    }
+  }
+  return { upstreamAttempts, fallback };
+}
 
 export function createAdminLogsAndSettingsRoutes(container: AppContainer): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -25,16 +62,39 @@ export function createAdminLogsAndSettingsRoutes(container: AppContainer): Hono<
     const [providerRows, credRows, recentLogs] = await Promise.all([
       container.db.select().from(providers),
       container.db.select().from(credentials),
-      container.db.select().from(searchLogs).where(gte(searchLogs.createdAt, since))
+      container.db
+        .select({
+          status: searchLogs.status,
+          cacheHit: searchLogs.cacheHit,
+          latencyMs: searchLogs.latencyMs,
+          attemptsJson: searchLogs.attemptsJson
+        })
+        .from(searchLogs)
+        .where(gte(searchLogs.createdAt, since))
     ]);
 
     const total24h = recentLogs.length;
     const success24h = recentLogs.filter(
       (l) => l.status === "success" || l.status === "partial"
     ).length;
+    const partial24h = recentLogs.filter((l) => l.status === "partial").length;
+    const empty24h = recentLogs.filter((l) => l.status === "empty").length;
     const cacheHits24h = recentLogs.filter((l) => l.cacheHit).length;
     const avgLatencyMs =
       total24h > 0 ? Math.round(recentLogs.reduce((sum, l) => sum + l.latencyMs, 0) / total24h) : 0;
+
+    const latencies = recentLogs.map((l) => l.latencyMs).sort((a, b) => a - b);
+
+    // Older cache hits may replay stored attempts, so routing metrics only cover cache misses.
+    const cacheMissLogs = recentLogs.filter((l) => !l.cacheHit);
+    let upstreamAttempts = 0;
+    let fallbackRequests = 0;
+    for (const log of cacheMissLogs) {
+      const summary = summarizeAttempts(log.attemptsJson);
+      upstreamAttempts += summary.upstreamAttempts;
+      if (summary.fallback) fallbackRequests += 1;
+    }
+    const cacheMisses24h = cacheMissLogs.length;
 
     return c.json({
       publicOrigin: container.config.PUBLIC_ORIGIN,
@@ -47,8 +107,15 @@ export function createAdminLogsAndSettingsRoutes(container: AppContainer): Hono<
       stats24h: {
         totalRequests: total24h,
         successRate: total24h > 0 ? Number((success24h / total24h).toFixed(3)) : 1,
-        cacheHitRate: total24h > 0 ? Number((cacheHits24h / total24h).toFixed(3)) : 0,
-        avgLatencyMs
+        emptyRate: ratio(empty24h, total24h),
+        partialRate: ratio(partial24h, total24h),
+        fallbackRate: ratio(fallbackRequests, cacheMisses24h),
+        cacheHitRate: ratio(cacheHits24h, total24h),
+        avgLatencyMs,
+        p50LatencyMs: latencyPercentile(latencies, 0.5),
+        p95LatencyMs: latencyPercentile(latencies, 0.95),
+        avgUpstreamAttempts:
+          cacheMisses24h > 0 ? Number((upstreamAttempts / cacheMisses24h).toFixed(2)) : 0
       }
     });
   });

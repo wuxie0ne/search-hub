@@ -4,6 +4,7 @@ import { request } from "@/api";
 import { toast } from "@/composables/useFeedback";
 
 const form = ref({
+  qualityRouting: false,
   autoMaxProviders: 2,
   parallelMaxProviders: 3,
   searchTimeoutMs: 30000
@@ -15,7 +16,7 @@ async function load() {
   loading.value = true;
   try {
     const res = await request<{ routing: typeof form.value }>("/api/admin/v1/settings");
-    form.value = { ...res.routing };
+    form.value = { ...form.value, ...res.routing };
   } catch (err) {
     toast.error(err instanceof Error ? err.message : "加载设置失败");
   } finally {
@@ -93,6 +94,16 @@ onMounted(load);
         />
       </div>
 
+      <label class="flex items-start gap-3 text-[13px]">
+        <input type="checkbox" v-model="form.qualityRouting" class="mt-1" />
+        <span
+          >开发者查询相关性排序（实验性）
+          <span class="block mt-1 text-[12px]" style="color: var(--muted)"
+            >适用于通用搜索的 Auto 和 Parallel 模式。匹配不足时，Auto
+            会等待慢渠道，结果达到最低条数后最多再请求一个渠道，可能增加延迟和费用。</span
+          >
+        </span>
+      </label>
       <div class="pt-1">
         <button type="submit" class="btn btn-primary" :disabled="saving">
           {{ saving ? "保存中..." : "保存配置" }}

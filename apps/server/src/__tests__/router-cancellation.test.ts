@@ -165,3 +165,56 @@ describe("SearchRouter cancellation & cache hygiene", () => {
     }
   });
 });
+
+it("can seek one additional source for weak developer evidence, then cache the improved ranking", async () => {
+  const routes = [
+    route(tavilyMetadata, 1, async () => hit("https://example.org/weather", "Weather")),
+    route(serperMetadata, 2, async () =>
+      hit("https://nodejs.org/api/errors.html", "Node.js error ERR_INVALID_IP_ADDRESS")
+    ),
+    route(exaMetadata, 3, async () => hit("https://example.com", "Other"))
+  ];
+  const router = new SearchRouter(routes, {
+    circuit: new CircuitBreaker(),
+    autoMaxProviders: 1,
+    cache: new TtlCache()
+  });
+  const input = SearchRequestSchema.parse({
+    query: "Node.js error ERR_INVALID_IP_ADDRESS",
+    maxResults: 1
+  });
+  const normal = await router.search(input, { requestId: "baseline" });
+  expect(normal.attempts).toHaveLength(1);
+  router.updatePolicy({ qualityRouting: true });
+  const quality = await router.search(input, { requestId: "quality" });
+  expect(quality.attempts).toHaveLength(2);
+  expect(quality.results[0]?.url).toContain("nodejs.org");
+  const cached = await router.search(input, { requestId: "cached" });
+  expect(cached.cacheHit).toBe(true);
+  expect(cached.results).toEqual(quality.results);
+});
+
+it("does not let an older in-flight request repopulate the cache after route updates", async () => {
+  let complete!: (value: ReturnType<typeof hit>) => void;
+  const router = new SearchRouter(
+    [
+      route(
+        tavilyMetadata,
+        1,
+        async () =>
+          new Promise((resolve) => {
+            complete = resolve;
+          })
+      )
+    ],
+    { circuit: new CircuitBreaker(), cache: new TtlCache() }
+  );
+  const input = SearchRequestSchema.parse({ query: "deployment change", maxResults: 1 });
+  const previous = router.search(input, { requestId: "old" });
+  router.updateRoutes([route(exaMetadata, 1, async () => hit("https://fresh.dev"))]);
+  complete(hit("https://prior.dev"));
+  await previous;
+  const next = await router.search(input, { requestId: "new" });
+  expect(next.cacheHit).toBe(false);
+  expect(next.providersUsed).toEqual(["exa"]);
+});

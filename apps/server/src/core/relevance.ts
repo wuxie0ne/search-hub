@@ -1,0 +1,350 @@
+import {
+  parseDeveloperQuery,
+  type DeveloperIntent,
+  type DeveloperQueryProfile
+} from "./developer-query.js";
+import { domainQuality, hostOf, pathOf } from "./domain-quality.js";
+export * from "./developer-query.js";
+export { domainQuality } from "./domain-quality.js";
+import type { SearchResult } from "./types.js";
+
+export interface RelevanceSignals {
+  readonly coverage: number;
+  readonly exactError: number;
+  readonly version: number;
+  readonly docs: number;
+  readonly issue: number;
+  readonly release: number;
+  readonly domainQuality: number;
+  readonly consensus: number;
+  readonly duplicate: number;
+  readonly score: number;
+}
+
+export interface ScoredResult {
+  readonly result: SearchResult;
+  readonly signals: RelevanceSignals;
+  readonly originalIndex: number;
+}
+
+const WEIGHTS: Record<
+  DeveloperIntent,
+  Readonly<Record<keyof Omit<RelevanceSignals, "duplicate" | "score">, number>>
+> = {
+  general: {
+    coverage: 0.55,
+    exactError: 0,
+    version: 0,
+    docs: 0,
+    issue: 0,
+    release: 0,
+    domainQuality: 0.35,
+    consensus: 0.1
+  },
+  error_debug: {
+    coverage: 0.24,
+    exactError: 0.24,
+    version: 0.04,
+    docs: 0.08,
+    issue: 0.16,
+    release: 0.04,
+    domainQuality: 0.15,
+    consensus: 0.05
+  },
+  issue_tracking: {
+    coverage: 0.26,
+    exactError: 0.12,
+    version: 0.04,
+    docs: 0.08,
+    issue: 0.24,
+    release: 0.06,
+    domainQuality: 0.15,
+    consensus: 0.05
+  },
+  version_release: {
+    coverage: 0.22,
+    exactError: 0.04,
+    version: 0.18,
+    docs: 0.12,
+    issue: 0.06,
+    release: 0.22,
+    domainQuality: 0.11,
+    consensus: 0.05
+  },
+  api_docs: {
+    coverage: 0.26,
+    exactError: 0.05,
+    version: 0.08,
+    docs: 0.26,
+    issue: 0.04,
+    release: 0.06,
+    domainQuality: 0.2,
+    consensus: 0.05
+  }
+};
+
+const GENERAL_CONSERVATIVE_SPREAD = 0.18;
+
+function clamp01(value: number): number {
+  if (value < 0) return 0;
+  if (value > 1) return 1;
+  return value;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function wordMatch(text: string, value: string): boolean {
+  return new RegExp(`(?:^|[^\\d.])v?${escapeRegExp(value)}(?:[^\\d.]|$)`).test(text);
+}
+
+function coverageSignal(
+  tokens: readonly string[],
+  title: string,
+  body: string,
+  urlText: string
+): number {
+  if (tokens.length === 0) return 0;
+  let total = 0;
+  for (const token of tokens) {
+    if (title.includes(token)) total += 1;
+    else if (body.includes(token)) total += 0.6;
+    else if (urlText.includes(token)) total += 0.35;
+  }
+  return clamp01(total / tokens.length);
+}
+
+function exactErrorSignal(profile: DeveloperQueryProfile, text: string): number {
+  if (profile.exactPatterns.length === 0) return 0;
+  let best = 0;
+  for (const pattern of profile.exactPatterns) {
+    if (text.includes(pattern)) return 1;
+    const parts = pattern.split(/\s+/).filter((part) => part.length >= 4);
+    if (parts.length > 1 && parts.every((part) => text.includes(part))) {
+      best = Math.max(best, 0.8);
+    } else if (parts[0] && text.includes(parts[0])) {
+      best = Math.max(best, 0.5);
+    }
+  }
+  return best;
+}
+
+function versionSignal(profile: DeveloperQueryProfile, text: string): number {
+  if (profile.versions.length === 0) return 0;
+  let best = 0;
+  for (const version of profile.versions) {
+    if (wordMatch(text, version)) return 1;
+    const major = version.split(".")[0];
+    if (major && wordMatch(text, major)) best = Math.max(best, 0.7);
+  }
+  if (best === 0 && /\bv?\d+\.\d+(?:\.\d+)?\b/.test(text)) best = 0.25;
+  return best;
+}
+
+function docsSignal(host: string, path: string, title: string, official: boolean): number {
+  const titleDocs =
+    /\b(?:documentation|docs|api reference|reference|guide|manual|official|getting started)\b/i.test(
+      title
+    );
+  const pathDocs = /(?:^|\/)(?:docs?|documentation|reference|api|guide|manual|learn)(?:\/|$)/i.test(
+    path
+  );
+  if (official && (titleDocs || pathDocs)) return 1;
+  if (official) return 0.88;
+  if (pathDocs) return 0.78;
+  if (titleDocs) return 0.55;
+  return 0;
+}
+
+function issueSignal(host: string, path: string, title: string, text: string): number {
+  if (host === "github.com" && /\/(?:issues|discussions)\/\d+/.test(path)) return 1;
+  if (host === "stackoverflow.com" || host.endsWith(".stackexchange.com")) return 0.95;
+  if (
+    /\b(?:issue|bug|regression|workaround)\b/i.test(title) &&
+    /\b(?:error|exception|fail|crash)\b/i.test(text)
+  ) {
+    return 0.7;
+  }
+  return 0;
+}
+
+function releaseSignal(host: string, path: string, title: string, text: string): number {
+  if (host === "github.com" && /\/releases(?:\/|$)/i.test(path)) return 1;
+  if (/(?:^|\/)(?:releases?|changelog|whats-new|what-s-new)(?:\/|$)/i.test(path)) return 0.95;
+  if (
+    /\b(?:release notes?|changelog|what'?s new|breaking changes|migration guide)\b/i.test(title)
+  ) {
+    return 0.9;
+  }
+  if (/\bv?\d+\.\d+(?:\.\d+)?\b/.test(text)) {
+    return /\b(?:released?|version|upgrade)\b/i.test(text) ? 0.6 : 0;
+  }
+  return 0;
+}
+
+function consensusSignal(result: SearchResult): number {
+  return clamp01((result.providers.length - 1) / 2);
+}
+
+function scoreOne(profile: DeveloperQueryProfile, result: SearchResult): RelevanceSignals {
+  const title = result.title.toLowerCase();
+  const snippet = result.snippet.toLowerCase();
+  const content = (result.content ?? "").slice(0, 2_000).toLowerCase();
+  const body = `${snippet}\n${content}`;
+  const urlText = result.normalizedUrl.toLowerCase();
+  const text = `${title}\n${body}\n${urlText}`;
+  const host = hostOf(result.url);
+  const path = pathOf(result.url);
+  const quality = domainQuality(result.url);
+  const coverage = coverageSignal(profile.tokens, title, body, urlText);
+  const exactError =
+    profile.wantsIssue || profile.intent === "error_debug" ? exactErrorSignal(profile, text) : 0;
+  const version = versionSignal(profile, text);
+  const docs = profile.wantsDocs ? docsSignal(host, path, title, quality >= 0.9) : 0;
+  const issue = profile.wantsIssue ? issueSignal(host, path, title, text) : 0;
+  const release = profile.wantsRelease ? releaseSignal(host, path, title, text) : 0;
+  const consensus = consensusSignal(result);
+  const weights = WEIGHTS[profile.intent];
+  const score =
+    coverage * weights.coverage +
+    exactError * weights.exactError +
+    version * weights.version +
+    docs * weights.docs +
+    issue * weights.issue +
+    release * weights.release +
+    quality * weights.domainQuality +
+    consensus * weights.consensus;
+  return {
+    coverage,
+    exactError,
+    version,
+    docs,
+    issue,
+    release,
+    domainQuality: quality,
+    consensus,
+    duplicate: 0,
+    score: Number(score.toFixed(6))
+  };
+}
+
+/** Score each result without reordering, exposing the deterministic signal breakdown. */
+export function scoreResults(query: string, results: readonly SearchResult[]): ScoredResult[] {
+  const profile = parseDeveloperQuery(query);
+  return results.map((result, originalIndex) => ({
+    result,
+    signals: scoreOne(profile, result),
+    originalIndex
+  }));
+}
+
+function nearDuplicateKey(result: SearchResult): string {
+  const host = hostOf(result.url);
+  const title = result.title
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
+    .trim()
+    .slice(0, 80);
+  return title ? `${host}|${title}` : "";
+}
+
+function dedupe(scored: readonly ScoredResult[]): ScoredResult[] {
+  const ordered = [...scored].sort(
+    (a, b) => b.signals.score - a.signals.score || a.originalIndex - b.originalIndex
+  );
+  const seenUrls = new Set<string>();
+  const seenTitles = new Set<string>();
+  const kept: ScoredResult[] = [];
+  for (const item of ordered) {
+    const urlKey = item.result.normalizedUrl || item.result.url;
+    const nearKey = nearDuplicateKey(item.result);
+    if (seenUrls.has(urlKey) || (nearKey && seenTitles.has(nearKey))) continue;
+    seenUrls.add(urlKey);
+    if (nearKey) seenTitles.add(nearKey);
+    kept.push(item);
+  }
+  return kept;
+}
+
+/** Rerank fused results with deterministic developer-relevance signals and conservative general behavior. */
+export function rerank(query: string, results: readonly SearchResult[]): SearchResult[] {
+  if (results.length <= 1) return [...results];
+  const profile = parseDeveloperQuery(query);
+  const scored = results.map((result, originalIndex) => ({
+    result,
+    signals: scoreOne(profile, result),
+    originalIndex
+  }));
+  const unique = dedupe(scored);
+
+  if (profile.intent === "general") {
+    const scores = unique.map((item) => item.signals.score);
+    const spread = Math.max(...scores) - Math.min(...scores);
+    if (spread < GENERAL_CONSERVATIVE_SPREAD) {
+      const kept = new Set(unique.map((item) => item.originalIndex));
+      return results.filter((_, index) => kept.has(index));
+    }
+    return unique
+      .sort((a, b) => b.signals.score - a.signals.score || a.originalIndex - b.originalIndex)
+      .map((item) => item.result);
+  }
+
+  const hostCounts = new Map<string, number>();
+  for (const [index, item] of unique.entries()) {
+    const host = hostOf(item.result.url);
+    if (!host) continue;
+    const seen = hostCounts.get(host) ?? 0;
+    hostCounts.set(host, seen + 1);
+    if (seen > 0) {
+      const penalty = seen === 1 ? 0.86 : 0.7;
+      unique[index] = {
+        ...item,
+        signals: {
+          ...item.signals,
+          duplicate: clamp01(seen * 0.5),
+          score: Number((item.signals.score * penalty).toFixed(6))
+        }
+      };
+    }
+  }
+
+  return unique
+    .sort((a, b) => b.signals.score - a.signals.score || a.originalIndex - b.originalIndex)
+    .map((item) => item.result);
+}
+
+/** Decide whether the current evidence is too weak to answer a developer query confidently. */
+export function needsMoreEvidence(query: string, results: readonly SearchResult[]): boolean {
+  if (results.length === 0) return true;
+  const profile = parseDeveloperQuery(query);
+  const scored = results.map((result) => scoreOne(profile, result));
+  const topScore = Math.max(...scored.map((signals) => signals.score));
+  const topCoverage = Math.max(...scored.map((signals) => signals.coverage));
+
+  if (profile.intent === "general") {
+    if (results.length < 2 && topCoverage < 0.5) return true;
+    return topCoverage < 0.22;
+  }
+
+  if (topScore < 0.42 || topCoverage < 0.24) return true;
+
+  switch (profile.intent) {
+    case "error_debug":
+      if (
+        profile.exactPatterns.length > 0 &&
+        !scored.some((signals) => signals.exactError >= 0.75)
+      ) {
+        return true;
+      }
+      return !scored.some((signals) => signals.issue >= 0.5 || signals.exactError >= 0.75);
+    case "issue_tracking":
+      return !scored.some((signals) => signals.issue >= 0.5);
+    case "version_release":
+      return !scored.some((signals) => signals.release >= 0.6 || signals.version >= 0.85);
+    case "api_docs":
+      return !scored.some((signals) => signals.docs >= 0.7);
+    default:
+      return false;
+  }
+}

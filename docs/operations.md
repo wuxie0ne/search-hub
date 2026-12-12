@@ -86,3 +86,9 @@ Local HTML extraction is the default. If direct extraction yields very little te
 - `SEARCHHUB_RENDER_ENDPOINT` returns rendered HTML. Supply your own isolated browser service with public-only egress restrictions for navigation and subresources.
 
 Configure only trusted endpoints. They receive the entire URL including its query string. No client cookies or provider keys are sent. Redirects from processors are refused. Results must improve the extracted length. Unset both variables to keep all extraction local. The gateway does not install a browser.
+
+## Evaluate routing
+
+Run `pnpm exec tsx scripts/evaluate-relevance.ts` for the synthetic offline suite. Use `--json` for detailed measurements. The fixtures deliberately vary the initial position of useful results. They are test data, not citations.
+
+The optional `qualityRouting` setting applies to general-intent Auto and Parallel searches. It scores developer queries using term coverage, error phrases, versions, source and multi-provider agreement. Auto can wait beyond the soft deadline and try one more route after it reaches the numeric minimum. The default is off. Review [the paired measurements](provider-quality-evaluation.md) before enabling it. `pnpm exec tsx scripts/compare-routing.ts --live` consumes real quota and reports domain matches, elapsed time, attempt counts and estimated tokens.

@@ -137,6 +137,7 @@ export async function createContainer(config: AppConfig, logger: Logger): Promis
     if (row?.valueJson) {
       const v = row.valueJson;
       router.updatePolicy({
+        qualityRouting: v.qualityRouting === true,
         ...(typeof v.autoMaxProviders === "number" ? { autoMaxProviders: v.autoMaxProviders } : {}),
         ...(typeof v.parallelMaxProviders === "number"
           ? { parallelMaxProviders: v.parallelMaxProviders }

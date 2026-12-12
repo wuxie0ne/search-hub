@@ -8,6 +8,6 @@
 - [x] 3.1 Support PDF, GitHub and quality-based extraction fallback
 - [x] 3.2 Add a fetch workbench
 ## 4. Quality
-- [ ] 4.1 Evaluate and improve developer search ranking and routing
-- [ ] 4.2 Expose comparisons and operational metrics
+- [x] 4.1 Evaluate and improve developer search ranking and routing
+- [x] 4.2 Expose comparisons and operational metrics
 - [ ] 4.3 Verify and document behavior

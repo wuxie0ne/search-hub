@@ -1,3 +1,4 @@
+import { rerank, needsMoreEvidence } from "../core/relevance.js";
 import { createHash } from "node:crypto";
 import {
   filterByDomains,
@@ -43,6 +44,7 @@ export interface RouterOptions {
   readonly parallelMaxProviders?: number;
   readonly searchTimeoutMs?: number;
   readonly autoSoftTimeoutMs?: number;
+  readonly qualityRouting?: boolean;
 }
 
 export interface RouterResult {
@@ -205,8 +207,11 @@ export class SearchRouter {
   #parallelMaxProviders: number;
   #searchTimeoutMs: number;
   readonly #autoSoftTimeoutMs: number;
+  #qualityRouting: boolean;
+  #generation = 0;
 
   constructor(routes: readonly ProviderRoute[], options: RouterOptions) {
+    this.#qualityRouting = options.qualityRouting ?? false;
     this.#routes = routes;
     this.#circuit = options.circuit;
     if (options.cache) this.#cache = options.cache;
@@ -218,19 +223,23 @@ export class SearchRouter {
 
   updateRoutes(routes: readonly ProviderRoute[]): void {
     this.#routes = routes;
+    this.#generation++;
     this.#cache?.clear();
   }
 
   updatePolicy(policy: {
+    qualityRouting?: boolean;
     autoMaxProviders?: number;
     parallelMaxProviders?: number;
     searchTimeoutMs?: number;
   }): void {
+    if (policy.qualityRouting !== undefined) this.#qualityRouting = policy.qualityRouting;
     if (policy.autoMaxProviders !== undefined) this.#autoMaxProviders = policy.autoMaxProviders;
     if (policy.parallelMaxProviders !== undefined) {
       this.#parallelMaxProviders = policy.parallelMaxProviders;
     }
     if (policy.searchTimeoutMs !== undefined) this.#searchTimeoutMs = policy.searchTimeoutMs;
+    this.#generation++;
     this.#cache?.clear();
   }
 
@@ -239,6 +248,11 @@ export class SearchRouter {
     options: { requestId: string; signal?: AbortSignal; allowedProviders?: readonly string[] }
   ): Promise<RouterResult> {
     const startedAt = performance.now();
+    const generation = this.#generation;
+    const useQuality =
+      this.#qualityRouting &&
+      input.intent === "general" &&
+      (input.strategy === "auto" || input.strategy === "parallel");
     const cacheKey = buildCacheKey(input, options.allowedProviders);
     const cached = this.#cache?.get<CachedRouterEntry>(cacheKey);
     if (
@@ -412,6 +426,12 @@ export class SearchRouter {
       const hedgeController = new AbortController();
       const settled = new Set<string>();
 
+      const weakEvidence = () =>
+        useQuality &&
+        needsMoreEvidence(
+          input.query,
+          weightedLists.flatMap((list) => list.items)
+        );
       const allDone = Promise.allSettled(
         batch.map((route) => runRoute(route, { hedgeSignal: hedgeController.signal, settled }))
       );
@@ -427,7 +447,7 @@ export class SearchRouter {
       } finally {
         if (softTimerHandle !== undefined) clearTimeout(softTimerHandle);
       }
-      if (race === "soft_timeout" && countCollected() >= input.minResults) {
+      if (race === "soft_timeout" && countCollected() >= input.minResults && !weakEvidence()) {
         hedgeController.abort();
         for (const route of batch) {
           if (!settled.has(route.metadata.id)) {
@@ -446,13 +466,13 @@ export class SearchRouter {
         await allDone;
       }
 
-      // If primary hedged batch yielded fewer than minResults, cascade to remaining fallback routes
-      if (countCollected() < input.minResults && candidates.length > this.#autoMaxProviders) {
-        for (const route of candidates.slice(this.#autoMaxProviders)) {
-          if (options.signal?.aborted || timeoutSignal.aborted) break;
-          const list = await runRoute(route);
-          if (list.length > 0 && countCollected() >= input.minResults) break;
-        }
+      // Once the numeric minimum is met, spend at most one additional route on weak evidence.
+      for (const route of candidates.slice(this.#autoMaxProviders)) {
+        if (signal.aborted) break;
+        const extra = countCollected() >= input.minResults;
+        if (extra && !weakEvidence()) break;
+        await runRoute(route);
+        if (extra) break;
       }
     } else {
       const limit = input.strategy === "single" ? 1 : candidates.length;
@@ -549,7 +569,8 @@ export class SearchRouter {
         ...(effectiveIncludeCount === 1 ? {} : { maxPerDomain: 2 })
       }
     );
-    const finalResults = results.slice(0, input.maxResults);
+    const ordered = useQuality ? rerank(input.query, results) : results;
+    const finalResults = ordered.slice(0, input.maxResults);
     const latencyMs = Math.round(performance.now() - startedAt);
     const status: SearchResponse["status"] =
       finalResults.length === 0
@@ -569,12 +590,17 @@ export class SearchRouter {
       attempts
     };
 
-    if (results.length > 0 && status !== "empty") {
+    if (
+      generation === this.#generation &&
+      !options.signal?.aborted &&
+      results.length > 0 &&
+      status !== "empty"
+    ) {
       this.#cache?.set<CachedRouterEntry>(
         cacheKey,
         {
           ...outcome,
-          results,
+          results: ordered,
           fetchedMaxResults: input.maxResults,
           // Never persist attempt history (credential ids) in the shared cache.
           attempts: []
