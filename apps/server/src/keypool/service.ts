@@ -6,6 +6,7 @@ import type { SecretBox } from "../security/crypto.js";
 import {
   KeyPoolCoordinator,
   type CredentialCandidate,
+  type CredentialInspection,
   type CredentialLease
 } from "./coordinator.js";
 
@@ -22,28 +23,61 @@ export interface AcquiredCredential {
   release(): void;
 }
 
+export interface ProviderKeyPoolInspection {
+  readonly providerCode: string;
+  readonly totalCredentials: number;
+  readonly availableCredentials: number;
+  readonly anonymous: boolean;
+  readonly credentials: readonly CredentialInspection[];
+}
+
+/**
+ * Credential status is split between operator intent and observed health.
+ * `disabled` is operator-owned; every other state is health-derived and can be
+ * recovered automatically (cooldown expiry) or by a clean request.
+ */
+export function credentialStatusSemantics(
+  status: CredentialCandidate["status"],
+  cooldownUntil: Date | null,
+  now = Date.now()
+): {
+  operatorStatus: "enabled" | "disabled";
+  healthStatus: Exclude<CredentialCandidate["status"], "disabled">;
+  effectiveStatus: CredentialCandidate["status"];
+} {
+  const expiredCooldown =
+    status === "cooldown" && (cooldownUntil === null || cooldownUntil.getTime() <= now);
+  const effectiveStatus: CredentialCandidate["status"] = expiredCooldown ? "active" : status;
+  return {
+    operatorStatus: status === "disabled" ? "disabled" : "enabled",
+    healthStatus: (status === "disabled" ? "active" : effectiveStatus) as Exclude<
+      CredentialCandidate["status"],
+      "disabled"
+    >,
+    effectiveStatus
+  };
+}
+
 export class KeyPoolService {
   readonly #db: AppDatabase;
   readonly #secretBox: SecretBox;
   readonly coordinator: KeyPoolCoordinator;
 
-  constructor(db: AppDatabase, secretBox: SecretBox, coordinator = new KeyPoolCoordinator()) {
+  constructor(
+    db: AppDatabase,
+    secretBox: SecretBox,
+    coordinator = new KeyPoolCoordinator(undefined, db)
+  ) {
     this.#db = db;
     this.#secretBox = secretBox;
     this.coordinator = coordinator;
   }
 
-  async acquire(providerCode: string): Promise<AcquiredCredential | null> {
-    const rows = await this.#db
-      .select()
-      .from(credentials)
-      .where(eq(credentials.providerCode, providerCode));
-
-    if (rows.length === 0) return null;
-
-    const now = new Date();
-    // Auto-recover expired cooldowns in-memory before selection
-    const candidates: CredentialCandidate[] = rows.map((r) => ({
+  #toCandidates(
+    rows: readonly (typeof credentials.$inferSelect)[],
+    now: Date
+  ): CredentialCandidate[] {
+    return rows.map((r) => ({
       id: r.id,
       providerCode: r.providerCode,
       alias: r.alias,
@@ -56,8 +90,20 @@ export class KeyPoolService {
       monthlyQuota: r.monthlyQuota,
       cooldownUntil: r.cooldownUntil
     }));
+  }
 
-    const lease = this.coordinator.acquire(providerCode, candidates, randomUUID());
+  async acquire(providerCode: string, now = Date.now()): Promise<AcquiredCredential | null> {
+    const rows = await this.#db
+      .select()
+      .from(credentials)
+      .where(eq(credentials.providerCode, providerCode));
+
+    if (rows.length === 0) return null;
+
+    // Auto-recover expired cooldowns in-memory before selection
+    const candidates = this.#toCandidates(rows, new Date(now));
+
+    const lease = this.coordinator.acquire(providerCode, candidates, randomUUID(), undefined, now);
     if (!lease) return null;
 
     const row = rows.find((r) => r.id === lease.credentialId)!;
@@ -84,13 +130,65 @@ export class KeyPoolService {
     };
   }
 
+  /**
+   * Non-consuming availability probe used by status and capabilities endpoints.
+   * Reads counters/leases but never takes a lease or increments usage.
+   */
+  async inspect(providerCode: string, now = Date.now()): Promise<ProviderKeyPoolInspection> {
+    const rows = await this.#db
+      .select()
+      .from(credentials)
+      .where(eq(credentials.providerCode, providerCode));
+    return this.#inspectRows(providerCode, rows, now);
+  }
+
+  /** Non-consuming availability probe across every provider (admin metrics). */
+  async inspectAll(now = Date.now()): Promise<ProviderKeyPoolInspection[]> {
+    const rows = await this.#db.select().from(credentials);
+    const byProvider = new Map<string, (typeof credentials.$inferSelect)[]>();
+    for (const row of rows) {
+      const list = byProvider.get(row.providerCode) ?? [];
+      list.push(row);
+      byProvider.set(row.providerCode, list);
+    }
+    return [...byProvider.entries()].map(([code, providerRows]) =>
+      this.#inspectRows(code, providerRows, now)
+    );
+  }
+
+  #inspectRows(
+    providerCode: string,
+    rows: readonly (typeof credentials.$inferSelect)[],
+    now: number
+  ): ProviderKeyPoolInspection {
+    const candidates = this.#toCandidates(rows, new Date(now));
+    const inspections = this.coordinator.inspect(candidates, now);
+    return {
+      providerCode,
+      totalCredentials: inspections.length,
+      availableCredentials: inspections.filter((i) => i.available).length,
+      // A provider with no usable credentials is only still usable anonymously
+      // when the adapter opts into credentialMode "optional"; the service has no
+      // registry here, so callers combine this with adapter metadata.
+      anonymous: inspections.length === 0 || inspections.every((i) => !i.available),
+      credentials: inspections
+    };
+  }
+
+  /**
+   * Record a completed request. Operator-owned and terminal states win over a
+   * late success: a credential disabled mid-flight (or already invalid) stays
+   * that way, and a success inside an active cooldown window does not clear it.
+   * Counters are still incremented because the request really completed.
+   */
   async recordSuccess(credentialId: string): Promise<void> {
     const now = new Date();
+    const recoverable = sql`${credentials.status} IN ('active', 'cooldown') AND (${credentials.cooldownUntil} IS NULL OR ${credentials.cooldownUntil} <= ${now.getTime()})`;
     await this.#db
       .update(credentials)
       .set({
-        status: "active",
-        cooldownUntil: null,
+        status: sql`CASE WHEN ${recoverable} THEN 'active' ELSE ${credentials.status} END`,
+        cooldownUntil: sql`CASE WHEN ${recoverable} THEN NULL ELSE ${credentials.cooldownUntil} END`,
         totalRequests: sql`${credentials.totalRequests} + 1`,
         totalSuccess: sql`${credentials.totalSuccess} + 1`,
         lastUsedAt: now,
@@ -106,25 +204,33 @@ export class KeyPoolService {
     const code: FailureCode = failure?.code ?? "unknown";
     const message = failure?.message ?? (error instanceof Error ? error.message : "Unknown error");
 
-    let statusUpdate: Partial<typeof credentials.$inferInsert> = {};
+    let target: { status: CredentialCandidate["status"]; cooldownUntilMs: number | null } | null =
+      null;
     if (code === "invalid_credential") {
-      statusUpdate = { status: "invalid" };
+      target = { status: "invalid", cooldownUntilMs: null };
     } else if (code === "quota_exhausted") {
-      statusUpdate = { status: "exhausted" };
+      target = { status: "exhausted", cooldownUntilMs: null };
     } else if (code === "rate_limited") {
       const ms = failure?.retryAfterMs ?? COOLDOWN_429_MS;
-      statusUpdate = { status: "cooldown", cooldownUntil: new Date(now.getTime() + ms) };
+      target = { status: "cooldown", cooldownUntilMs: now.getTime() + ms };
     } else if (code === "forbidden") {
-      statusUpdate = {
-        status: "cooldown",
-        cooldownUntil: new Date(now.getTime() + COOLDOWN_403_MS)
-      };
+      target = { status: "cooldown", cooldownUntilMs: now.getTime() + COOLDOWN_403_MS };
     }
+
+    // Health-derived states never override operator intent or a terminal
+    // invalid result: a late 429/403 from an in-flight request cannot undo a
+    // manual disable or clear an invalid credential.
+    const guarded = target
+      ? {
+          status: sql`CASE WHEN ${credentials.status} NOT IN ('disabled', 'invalid', 'exhausted') THEN ${target.status} ELSE ${credentials.status} END`,
+          cooldownUntil: sql`CASE WHEN ${credentials.status} NOT IN ('disabled', 'invalid', 'exhausted') THEN ${target.cooldownUntilMs} ELSE ${credentials.cooldownUntil} END`
+        }
+      : {};
 
     await this.#db
       .update(credentials)
       .set({
-        ...statusUpdate,
+        ...guarded,
         totalRequests: sql`${credentials.totalRequests} + 1`,
         totalFailures: sql`${credentials.totalFailures} + 1`,
         lastUsedAt: now,

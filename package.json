@@ -10,9 +10,9 @@
   "scripts": {
     "dev": "pnpm --parallel --filter @searchhub/server --filter @searchhub/web dev",
     "build": "pnpm -r --if-present build",
-    "typecheck": "pnpm -r --if-present typecheck",
+    "typecheck": "pnpm -r --workspace-concurrency=1 --if-present typecheck",
     "test": "vitest run --coverage",
-    "test:unit": "vitest run",
+    "test:unit": "vitest run --maxWorkers=1",
     "test:watch": "vitest",
     "format": "prettier --write apps docs integrations scripts .github '*.{json,yaml,yml,md,ts}'",
     "format:check": "prettier --check apps docs integrations scripts .github '*.{json,yaml,yml,md,ts}'",

@@ -39,6 +39,12 @@ interface CredentialItem {
   lastError: string | null;
   inflight: number;
   rpmUsed: number;
+  dailyUsed: number;
+  monthlyUsed: number;
+  dailyQuota: number | null;
+  monthlyQuota: number | null;
+  effectiveStatus: CredentialItem["status"];
+  unavailableReason: string | null;
 }
 
 const providers = ref<ProviderItem[]>([]);
@@ -477,9 +483,22 @@ onMounted(loadProviders);
             <tr v-for="row in credentials" :key="row.id">
               <td class="font-medium">{{ row.alias }}</td>
               <td>
-                <StatusBadge :tone="statusTone(row.status)" :label="row.status" />
+                <StatusBadge :tone="statusTone(row.effectiveStatus)" :label="row.effectiveStatus" />
               </td>
-              <td class="num">{{ row.totalRequests }} / {{ row.totalFailures }}</td>
+              <td class="num">
+                {{ row.totalRequests }} / {{ row.totalFailures }}
+                <div class="text-xs text-muted">
+                  并发 {{ row.inflight }}/{{ row.maxConcurrency }} · RPM {{ row.rpmUsed }}/{{
+                    row.rpmLimit ?? "∞"
+                  }}
+                </div>
+                <div class="text-xs text-muted">
+                  日 {{ row.dailyUsed }}/{{ row.dailyQuota ?? "∞" }} · 月 {{ row.monthlyUsed }}/{{
+                    row.monthlyQuota ?? "∞"
+                  }}
+                </div>
+                <div v-if="row.unavailableReason" class="text-xs">{{ row.unavailableReason }}</div>
+              </td>
               <td
                 class="max-w-[140px] truncate text-[12px]"
                 style="color: var(--muted)"

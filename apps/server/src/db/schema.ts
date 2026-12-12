@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  uniqueIndex
+} from "drizzle-orm/sqlite-core";
 
 const idCol = () =>
   text("id")
@@ -133,6 +140,20 @@ export const searchLogs = sqliteTable(
     createdAt: ts()
   },
   (t) => [index("search_logs_created_idx").on(t.createdAt)]
+);
+
+export const quotaWindows = sqliteTable(
+  "quota_windows",
+  {
+    namespace: text("namespace").notNull(),
+    key: text("key").notNull(),
+    count: integer("count").notNull().default(0),
+    resetAt: integer("reset_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date())
+  },
+  (t) => [primaryKey({ columns: [t.namespace, t.key] })]
 );
 
 export const settings = sqliteTable("settings", {

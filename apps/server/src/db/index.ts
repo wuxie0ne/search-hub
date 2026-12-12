@@ -94,6 +94,15 @@ CREATE TABLE IF NOT EXISTS search_logs (
 );
 CREATE INDEX IF NOT EXISTS search_logs_created_idx ON search_logs(created_at);
 
+CREATE TABLE IF NOT EXISTS quota_windows (
+  namespace TEXT NOT NULL,
+  key TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  reset_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (namespace, key)
+);
+
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value_json TEXT NOT NULL,

@@ -310,3 +310,10 @@ JS
   6. [mcp/server.ts](../apps/server/src/mcp/server.ts)：MCP `search_web`/`search_many` 默认返回 `5` 条且默认精简 `attempts`/`normalizedUrl`（可通过 `verbose: true` 恢复），并为 `search_many` 补全全部过滤参数。
 - **下次回归目标**（上线新版后用 `eval-mcp.ts` & `eval-mcp-rounds2-5.ts` 复测并更新上表）：
   - 默认 `search_web` Token `<= 2,500 tok`；`auto` P95 `<= 1,500 ms`；`freshness` 过期页 Top-3 泄漏率为 `0%`；`language + freshness` 成功率 `100%`。
+
+### 2026-12-12 · 并发、缓存和批量预算
+
+- 离线边界样例为 5 组 × 20 条长中文摘要。原 8,000 字符预算可产生 12,300 字符，新分配按组共享上限并计入省略号。字符数不等于模型 Token 数。
+- 缓存命中保留来源和部分成功状态，本次 attempts 为空。计算上游调用和延迟时应分开统计冷、热缓存。主动取消不作为上游失败。
+- 额度窗口跨重启恢复，凭据按 UTC 自然日和月计数。单进程部署，多个实例不能共享内存中的并发与额度决策。
+- 本轮为离线回归，未重新测量线上延迟、官方命中、Issue 定位、中文质量、日期准确率、过滤合规和渠道稳定性，不据此改变渠道权重。

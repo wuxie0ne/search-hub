@@ -13,7 +13,7 @@ SearchHub is a self-hosted AI search gateway and MCP server (`apps/server` + `ap
 3. **Balance Speed × Quality × Agent Token Cost**:
    - **Sweet-spot snippets by default**: `includeContent` defaults to `false` so `search_web` doesn't blow up LLM context windows, while still returning rich enough highlights (e.g., Exa `numSentences: 5, highlightsPerUrl: 2`, Tavily snippet without `raw_content`) to answer most lookups in one hop.
    - **Clean Markdown for deep reads**: `fetch_url` / `fetch_many` use `@mozilla/readability` + `linkedom` + `cheerio` + `turndown` (GFM) to strip nav/footer/attributes while preserving headings, links, and fenced code blocks.
-   - **Hedged `auto` + Zero-Key Fallback**: `auto` uses intent-aware ordering + `2.5s` soft-timeout parallel fusion, and cascades to remaining enabled fallback routes (e.g., keyless `duckduckgo` or anonymous mode) if primary keys hit quota/rate limits.
+   - **Hedged `auto` + Zero-Key Fallback**: `auto` uses intent-aware ordering + `1.4s` soft-timeout parallel fusion, and cascades to remaining enabled fallback routes (e.g., keyless `duckduckgo` or anonymous mode) if primary keys hit quota/rate limits.
 4. **Concise, High-Craft Operations UI**:
    - Keep `apps/web` focused on high-frequency workflows (Overview & Integration Snippets, Providers & Key Pool Drawer, Search Workbench with Execution Trace, API Tokens, Request Logs with Attempt Drawer, Settings). Avoid redundant pages, heavy custom i18n dictionaries, or inline table inputs.
 

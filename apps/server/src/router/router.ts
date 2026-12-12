@@ -54,6 +54,20 @@ export interface RouterResult {
   readonly ignoredFilters?: readonly string[];
   readonly unverifiedFreshnessCount?: number;
   readonly attempts: readonly AttemptRecord[];
+  /**
+   * Outcome of the run that produced these results. Set on fresh runs and
+   * preserved on cache hits so a cached `partial` run does not get reported as
+   * `success` once its attempt history has been dropped.
+   */
+  readonly status?: SearchResponse["status"];
+}
+
+interface RouteRunOptions {
+  readonly overrideInput?: SearchRequest;
+  /** Extra abort gate for hedged (soft-timeout) execution. */
+  readonly hedgeSignal?: AbortSignal;
+  /** Tracks hedged routes that already produced a terminal outcome. */
+  readonly settled?: Set<string>;
 }
 
 interface CachedRouterEntry extends RouterResult {
@@ -237,7 +251,10 @@ export class SearchRouter {
         ...rest,
         results: cached.results.slice(0, input.maxResults),
         cacheHit: true,
-        latencyMs: Math.round(performance.now() - startedAt)
+        latencyMs: Math.round(performance.now() - startedAt),
+        // Cached entries keep the run outcome but never the historical attempt
+        // records (they may carry credential ids from a previous request).
+        attempts: []
       };
     }
 
@@ -273,13 +290,29 @@ export class SearchRouter {
       return seen.size;
     };
 
-    const runOne = async (
+    /**
+     * Execute one route and record its outcome. Used by every strategy
+     * (sequential, parallel, hedged batches and fallback cascades) so the circuit
+     * breaker, attempt records and result collection stay identical everywhere.
+     *
+     * Once the caller aborts, or the hedged soft-timeout wins the race, the route
+     * is cancelled logically even if the provider ignores its abort signal: a late
+     * resolution/rejection must not append attempt records, providers or result
+     * lists that no longer belong to the returned response.
+     */
+    const runRoute = async (
       route: ProviderRoute,
-      overrideInput: SearchRequest = input
+      runOptions: RouteRunOptions = {}
     ): Promise<SearchResult[]> => {
-      if (!this.#circuit.allow(route.metadata.id)) {
+      const providerId = route.metadata.id;
+      const hedgeSignal = runOptions.hedgeSignal;
+      const isCancelled = () => Boolean(hedgeSignal?.aborted || options.signal?.aborted);
+      const settle = () => runOptions.settled?.add(providerId);
+
+      if (!this.#circuit.allow(providerId)) {
+        settle();
         attempts.push({
-          provider: route.metadata.id,
+          provider: providerId,
           status: "skipped",
           latencyMs: 0,
           resultCount: 0,
@@ -288,9 +321,13 @@ export class SearchRouter {
         });
         return [];
       }
+
+      const overrideInput = runOptions.overrideInput ?? input;
       const t0 = performance.now();
       try {
-        const execSignal = AbortSignal.any([signal, AbortSignal.timeout(route.timeoutMs)]);
+        const execSignals = [signal, AbortSignal.timeout(route.timeoutMs)];
+        if (hedgeSignal) execSignals.push(hedgeSignal);
+        const execSignal = AbortSignal.any(execSignals);
         const routeOps =
           overrideInput === input ? inlineOps : parseInlineQueryOperators(overrideInput.query);
         const routeInput = adaptInputForRoute(overrideInput, route.metadata, routeOps);
@@ -302,9 +339,13 @@ export class SearchRouter {
           requestId: options.requestId,
           signal: execSignal
         });
+        if (isCancelled()) {
+          settle();
+          return [];
+        }
         const normalized = filterByDomains(
           filterNegativeTerms(
-            normalizeProviderResults(route.metadata.id, output.items, {
+            normalizeProviderResults(providerId, output.items, {
               includeContent: overrideInput.includeContent
             }),
             routeOps.negativeTerms
@@ -313,16 +354,18 @@ export class SearchRouter {
           [...overrideInput.excludeDomains, ...routeOps.excludeDomains]
         );
         const latencyMs = Math.round(performance.now() - t0);
-        this.#circuit.recordSuccess(route.metadata.id);
+        settle();
+        this.#circuit.recordSuccess(providerId);
         attempts.push({
-          provider: route.metadata.id,
+          provider: providerId,
           ...(credentialId ? { credentialId } : {}),
           status: normalized.length > 0 ? "success" : "empty",
           latencyMs,
           resultCount: normalized.length
         });
         if (normalized.length > 0) {
-          providersUsed.push(route.metadata.id);
+          providersUsed.push(providerId);
+          weightedLists.push({ items: normalized, weight: route.weight });
           if (routeIgnored) {
             for (const f of routeIgnored) {
               if (!relaxedFilters.includes(f)) relaxedFilters.push(f);
@@ -331,7 +374,8 @@ export class SearchRouter {
         }
         return normalized;
       } catch (error) {
-        if (options.signal?.aborted) {
+        settle();
+        if (isCancelled()) {
           return [];
         }
         const latencyMs = Math.round(performance.now() - t0);
@@ -342,7 +386,7 @@ export class SearchRouter {
             (error.name === "TimeoutError" || error.name === "AbortError"));
         this.#recordRouteFailure(route, failure, isTimeout);
         attempts.push({
-          provider: route.metadata.id,
+          provider: providerId,
           status: isTimeout ? "timeout" : "failure",
           latencyMs,
           resultCount: 0,
@@ -355,116 +399,34 @@ export class SearchRouter {
 
     if (input.strategy === "parallel") {
       const batch = candidates.slice(0, this.#parallelMaxProviders);
-      const lists = await Promise.all(
-        batch.map(async (route) => ({
-          weight: route.weight,
-          items: await runOne(route)
-        }))
-      );
-      for (const l of lists) if (l.items.length > 0) weightedLists.push(l);
+      await Promise.all(batch.map((route) => runRoute(route)));
       if (countCollected() < input.minResults && candidates.length > this.#parallelMaxProviders) {
         for (const route of candidates.slice(this.#parallelMaxProviders)) {
           if (options.signal?.aborted || timeoutSignal.aborted) break;
-          const list = await runOne(route);
-          if (list.length > 0) {
-            weightedLists.push({ items: list, weight: route.weight });
-            if (countCollected() >= input.minResults) break;
-          }
+          const list = await runRoute(route);
+          if (list.length > 0 && countCollected() >= input.minResults) break;
         }
       }
     } else if (input.strategy === "auto" && candidates.length > 1) {
       const batch = candidates.slice(0, this.#autoMaxProviders);
       const hedgeController = new AbortController();
       const settled = new Set<string>();
-      const runHedged = async (route: ProviderRoute): Promise<SearchResult[]> => {
-        if (!this.#circuit.allow(route.metadata.id)) {
-          settled.add(route.metadata.id);
-          attempts.push({
-            provider: route.metadata.id,
-            status: "skipped",
-            latencyMs: 0,
-            resultCount: 0,
-            errorCode: "upstream_unavailable",
-            errorMessage: "Circuit breaker open"
-          });
-          return [];
-        }
-        const t0 = performance.now();
-        try {
-          const execSignal = AbortSignal.any([
-            signal,
-            hedgeController.signal,
-            AbortSignal.timeout(route.timeoutMs)
-          ]);
-          const routeInput = adaptInputForRoute(input, route.metadata, inlineOps);
-          const {
-            output,
-            credentialId,
-            ignoredFilters: routeIgnored
-          } = await route.execute(routeInput, {
-            requestId: options.requestId,
-            signal: execSignal
-          });
-          const normalized = filterByDomains(
-            filterNegativeTerms(
-              normalizeProviderResults(route.metadata.id, output.items, {
-                includeContent: input.includeContent
-              }),
-              inlineOps.negativeTerms
-            ),
-            [...input.includeDomains, ...inlineOps.includeDomains],
-            [...input.excludeDomains, ...inlineOps.excludeDomains]
-          );
-          const latencyMs = Math.round(performance.now() - t0);
-          settled.add(route.metadata.id);
-          this.#circuit.recordSuccess(route.metadata.id);
-          attempts.push({
-            provider: route.metadata.id,
-            ...(credentialId ? { credentialId } : {}),
-            status: normalized.length > 0 ? "success" : "empty",
-            latencyMs,
-            resultCount: normalized.length
-          });
-          if (normalized.length > 0) {
-            providersUsed.push(route.metadata.id);
-            weightedLists.push({ items: normalized, weight: route.weight });
-            if (routeIgnored) {
-              for (const f of routeIgnored) {
-                if (!relaxedFilters.includes(f)) relaxedFilters.push(f);
-              }
-            }
-          }
-          return normalized;
-        } catch (error) {
-          if (hedgeController.signal.aborted || options.signal?.aborted) {
-            settled.add(route.metadata.id);
-            return [];
-          }
-          settled.add(route.metadata.id);
-          const latencyMs = Math.round(performance.now() - t0);
-          const failure = error instanceof ProviderError ? error.failure : undefined;
-          const isTimeout =
-            failure?.code === "timeout" ||
-            (error instanceof Error &&
-              (error.name === "TimeoutError" || error.name === "AbortError"));
-          this.#recordRouteFailure(route, failure, isTimeout);
-          attempts.push({
-            provider: route.metadata.id,
-            status: isTimeout ? "timeout" : "failure",
-            latencyMs,
-            resultCount: 0,
-            errorCode: isTimeout ? "timeout" : (failure?.code ?? "unknown"),
-            errorMessage: failure?.message ?? (error instanceof Error ? error.message : "Failed")
-          });
-          return [];
-        }
-      };
 
-      const allDone = Promise.allSettled(batch.map(runHedged));
-      const softTimer = new Promise<"soft_timeout">((resolve) =>
-        setTimeout(() => resolve("soft_timeout"), this.#autoSoftTimeoutMs)
+      const allDone = Promise.allSettled(
+        batch.map((route) => runRoute(route, { hedgeSignal: hedgeController.signal, settled }))
       );
-      const race = await Promise.race([allDone.then(() => "done" as const), softTimer]);
+      // Always clear the soft-timeout timer, otherwise it outlives the request and
+      // keeps the event loop (and test process) alive.
+      let softTimerHandle: ReturnType<typeof setTimeout> | undefined;
+      let race: "done" | "soft_timeout";
+      try {
+        const softTimer = new Promise<"soft_timeout">((resolve) => {
+          softTimerHandle = setTimeout(() => resolve("soft_timeout"), this.#autoSoftTimeoutMs);
+        });
+        race = await Promise.race([allDone.then(() => "done" as const), softTimer]);
+      } finally {
+        if (softTimerHandle !== undefined) clearTimeout(softTimerHandle);
+      }
       if (race === "soft_timeout" && countCollected() >= input.minResults) {
         hedgeController.abort();
         for (const route of batch) {
@@ -488,22 +450,16 @@ export class SearchRouter {
       if (countCollected() < input.minResults && candidates.length > this.#autoMaxProviders) {
         for (const route of candidates.slice(this.#autoMaxProviders)) {
           if (options.signal?.aborted || timeoutSignal.aborted) break;
-          const list = await runOne(route);
-          if (list.length > 0) {
-            weightedLists.push({ items: list, weight: route.weight });
-            if (countCollected() >= input.minResults) break;
-          }
+          const list = await runRoute(route);
+          if (list.length > 0 && countCollected() >= input.minResults) break;
         }
       }
     } else {
       const limit = input.strategy === "single" ? 1 : candidates.length;
       for (const route of candidates.slice(0, limit)) {
         if (signal.aborted) break;
-        const list = await runOne(route);
-        if (list.length > 0) {
-          weightedLists.push({ items: list, weight: route.weight });
-          if ((strictFreshness ? countCollected() : list.length) >= input.minResults) break;
-        }
+        const list = await runRoute(route);
+        if ((strictFreshness ? countCollected() : list.length) >= input.minResults) break;
       }
     }
 
@@ -524,19 +480,12 @@ export class SearchRouter {
       const batchSize =
         input.strategy === "parallel" ? this.#parallelMaxProviders : this.#autoMaxProviders;
       const primaryFallback = fallbackWithoutFreshness.slice(0, batchSize);
-      const lists = await Promise.all(
-        primaryFallback.map(async (route) => ({
-          weight: route.weight,
-          items: await runOne(route)
-        }))
-      );
-      for (const l of lists) if (l.items.length > 0) weightedLists.push(l);
+      await Promise.all(primaryFallback.map((route) => runRoute(route)));
       if (countCollected() < input.minResults && fallbackWithoutFreshness.length > batchSize) {
         for (const route of fallbackWithoutFreshness.slice(batchSize)) {
           if (options.signal?.aborted || timeoutSignal.aborted) break;
-          const list = await runOne(route);
+          const list = await runRoute(route);
           if (list.length > 0) {
-            weightedLists.push({ items: list, weight: route.weight });
             if (countCollected() >= input.minResults) break;
           }
         }
@@ -563,10 +512,7 @@ export class SearchRouter {
       const relaxed = relaxBooleanQuery(input.query);
       if (relaxed && relaxed !== input.query && candidates[0]) {
         const relaxedInput = { ...input, query: relaxed };
-        const relaxedList = await runOne(candidates[0], relaxedInput);
-        if (relaxedList.length > 0) {
-          weightedLists.push({ items: relaxedList, weight: candidates[0].weight });
-        }
+        await runRoute(candidates[0], { overrideInput: relaxedInput });
       }
     }
 
@@ -605,6 +551,12 @@ export class SearchRouter {
     );
     const finalResults = results.slice(0, input.maxResults);
     const latencyMs = Math.round(performance.now() - startedAt);
+    const status: SearchResponse["status"] =
+      finalResults.length === 0
+        ? "empty"
+        : attempts.some((a) => a.status === "failure" || a.status === "timeout")
+          ? "partial"
+          : "success";
     const outcome: RouterResult = {
       results: finalResults,
       providersUsed: [...new Set(providersUsed)],
@@ -613,23 +565,22 @@ export class SearchRouter {
       latencyMs,
       ...(ignoredFilters.length > 0 ? { ignoredFilters } : {}),
       ...(unverifiedFreshnessCount !== undefined ? { unverifiedFreshnessCount } : {}),
+      status,
       attempts
     };
 
-    if (results.length > 0) {
-      const status: SearchResponse["status"] =
-        results.length === 0
-          ? "empty"
-          : attempts.some((a) => a.status === "failure" || a.status === "timeout")
-            ? "partial"
-            : "success";
-      if (status !== "empty") {
-        this.#cache?.set<CachedRouterEntry>(
-          cacheKey,
-          { ...outcome, results, fetchedMaxResults: input.maxResults },
-          180
-        );
-      }
+    if (results.length > 0 && status !== "empty") {
+      this.#cache?.set<CachedRouterEntry>(
+        cacheKey,
+        {
+          ...outcome,
+          results,
+          fetchedMaxResults: input.maxResults,
+          // Never persist attempt history (credential ids) in the shared cache.
+          attempts: []
+        },
+        180
+      );
     }
     return outcome;
   }

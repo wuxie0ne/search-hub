@@ -15,6 +15,7 @@ import {
   type SupportedFilters
 } from "../core/types.js";
 import { credentials, providers, searchLogs, type AppDatabase } from "../db/index.js";
+
 import type { KeyPoolService } from "../keypool/service.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { TtlCache } from "../router/cache.js";
@@ -41,6 +42,8 @@ export interface ProviderStatusItem {
   readonly usable: boolean;
   readonly reason: ProviderUnusableReason | null;
   readonly circuitState: "closed" | "open" | "half_open";
+  /** True when the provider can serve requests without a usable credential. */
+  readonly anonymous: boolean;
 }
 
 export interface PublicProviderCapabilityItem {
@@ -50,6 +53,7 @@ export interface PublicProviderCapabilityItem {
   readonly capabilities: readonly ProviderCapability[];
   readonly supportedFilters: SupportedFilters;
   readonly maxResults: number;
+  readonly anonymous: boolean;
 }
 
 export function sanitizePublicAttempts(attempts: readonly AttemptRecord[]): AttemptRecord[] {
@@ -97,6 +101,7 @@ export class SearchService {
   readonly #circuit: CircuitBreaker;
   readonly #config: AppConfig;
   readonly #logger: Pick<Logger, "debug"> | undefined;
+  readonly #keyPool: Pick<KeyPoolService, "inspectAll"> | undefined;
 
   constructor(deps: {
     router: SearchRouter;
@@ -106,6 +111,7 @@ export class SearchService {
     circuit: CircuitBreaker;
     config: AppConfig;
     logger?: Pick<Logger, "debug">;
+    keyPool?: Pick<KeyPoolService, "inspectAll">;
   }) {
     this.#router = deps.router;
     this.#db = deps.db;
@@ -114,6 +120,20 @@ export class SearchService {
     this.#circuit = deps.circuit;
     this.#config = deps.config;
     this.#logger = deps.logger;
+    this.#keyPool = deps.keyPool;
+  }
+
+  async #availability() {
+    if (this.#keyPool) {
+      const pools = await this.#keyPool.inspectAll();
+      return new Map(pools.map((p) => [p.providerCode, p.availableCredentials]));
+    }
+    const rows = await this.#db.select().from(credentials);
+    const counts = new Map<string, number>();
+    for (const row of rows)
+      if (row.status === "active")
+        counts.set(row.providerCode, (counts.get(row.providerCode) ?? 0) + 1);
+    return counts;
   }
 
   async search(
@@ -130,11 +150,12 @@ export class SearchService {
         ...(access.allowedProviders ? { allowedProviders: access.allowedProviders } : {})
       });
       const status: SearchResponse["status"] =
-        result.results.length === 0
+        result.status ??
+        (result.results.length === 0
           ? "empty"
           : result.attempts.some((a) => a.status === "failure" || a.status === "timeout")
             ? "partial"
-            : "success";
+            : "success");
 
       await this.#writeLog({
         requestId,
@@ -251,7 +272,7 @@ export class SearchService {
 
   async capabilities(allowedProviders?: readonly string[]) {
     const rows = await this.#db.select().from(providers);
-    const credRows = await this.#db.select().from(credentials);
+    const availability = await this.#availability();
     const allowedSet = allowedProviders?.length ? new Set(allowedProviders) : null;
 
     const enabledProviders: PublicProviderCapabilityItem[] = [];
@@ -261,14 +282,11 @@ export class SearchService {
       const row = rows.find((r) => r.code === meta.id);
       if (!row?.enabled) continue;
 
-      const activeCredentials = credRows.filter(
-        (c) => c.providerCode === meta.id && c.status === "active"
-      ).length;
+      const available = availability.get(meta.id) ?? 0;
+      const anonymous = meta.credentialMode === "optional" && available === 0;
 
       const supportedFilters: SupportedFilters =
-        meta.credentialMode === "optional" &&
-        activeCredentials === 0 &&
-        meta.anonymousSupportedFilters
+        anonymous && meta.anonymousSupportedFilters
           ? meta.anonymousSupportedFilters
           : meta.supportedFilters;
 
@@ -278,7 +296,8 @@ export class SearchService {
         description: meta.description,
         capabilities: meta.capabilities,
         supportedFilters,
-        maxResults: meta.maxResults
+        maxResults: meta.maxResults,
+        anonymous
       });
     }
 
@@ -302,7 +321,7 @@ export class SearchService {
 
   async status(allowedProviders?: readonly string[]): Promise<ProviderStatusItem[]> {
     const rows = await this.#db.select().from(providers);
-    const credRows = await this.#db.select().from(credentials);
+    const availability = await this.#availability();
     const allowedSet = allowedProviders?.length ? new Set(allowedProviders) : null;
 
     const result: ProviderStatusItem[] = [];
@@ -313,13 +332,12 @@ export class SearchService {
       const row = rows.find((r) => r.code === id);
       if (!row?.enabled) continue;
       const circuitState = this.#circuit.snapshot(id).state;
-      const activeCredentials = credRows.filter(
-        (c) => c.providerCode === id && c.status === "active"
-      ).length;
+      const available = availability.get(id) ?? 0;
+      const anonymous = meta.credentialMode === "optional" && available === 0;
       const reason: ProviderUnusableReason | null =
         circuitState === "open"
           ? "circuit_open"
-          : meta.credentialMode === "required" && activeCredentials === 0
+          : meta.credentialMode === "required" && available === 0
             ? "no_active_credentials"
             : null;
       result.push({
@@ -327,7 +345,8 @@ export class SearchService {
         name: meta.name,
         usable: reason === null,
         reason,
-        circuitState
+        circuitState,
+        anonymous
       });
     }
     return result;
@@ -430,9 +449,10 @@ export async function buildRoutesFromDb(
               signal: options.signal,
               requestId: options.requestId
             });
-            await keyPool.recordSuccess(acquired.lease.credentialId);
+            if (!options.signal.aborted) await keyPool.recordSuccess(acquired.lease.credentialId);
             return { output, credentialId: acquired.lease.credentialId };
           } catch (error) {
+            if (options.signal.aborted) throw error;
             const code = await keyPool.recordFailure(acquired.lease.credentialId, error);
             if (
               adapter.metadata.credentialMode === "optional" &&

@@ -11,8 +11,15 @@ import {
   FreshnessSchema,
   SearchIntentSchema,
   SearchRequestSchema,
-  SearchStrategySchema
+  SearchStrategySchema,
+  type SearchResponse
 } from "../core/types.js";
+import {
+  DEFAULT_BATCH_MAX_SNIPPET_CHARS,
+  DEFAULT_BATCH_MAX_TOTAL_SNIPPET_CHARS,
+  applyBatchBudget,
+  type BatchSearchGroup
+} from "../core/batch.js";
 import { RouterError } from "../router/router.js";
 import { describeFetchError } from "../security/fetch-diagnostics.js";
 import { enforceTokenLimits, jsonError, requireTokenScope, type AppEnv } from "./middleware.js";
@@ -75,7 +82,22 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
           includeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
           excludeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
           includeContent: z.boolean().default(false),
-          strictFilters: z.boolean().default(false)
+          strictFilters: z.boolean().default(false),
+          maxSnippetChars: z
+            .number()
+            .int()
+            .min(100)
+            .max(2_000)
+            .default(DEFAULT_BATCH_MAX_SNIPPET_CHARS),
+          maxTotalSnippetChars: z
+            .number()
+            .int()
+            .min(500)
+            .max(30_000)
+            .default(DEFAULT_BATCH_MAX_TOTAL_SNIPPET_CHARS),
+          maxTotalContentChars: z.number().int().min(500).max(200_000).optional(),
+          mergeResults: z.boolean().default(false),
+          maxTotalResults: z.number().int().min(1).max(100).optional()
         })
         .safeParse(body);
       if (!parsed.success) {
@@ -120,22 +142,63 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
               c.req.raw.signal,
               access
             );
-            return sanitizePublicSearchResponse(out);
+            return { ok: true as const, out };
           } catch (error) {
             return {
-              query,
-              error: {
-                code: error instanceof RouterError ? error.code : "search_failed",
-                message: error instanceof Error ? error.message : "Search failed",
-                ...(error instanceof RouterError && error.details
-                  ? { details: sanitizeRouterErrorDetails(error.details) }
-                  : {})
+              ok: false as const,
+              entry: {
+                query,
+                error: {
+                  code: error instanceof RouterError ? error.code : "search_failed",
+                  message: error instanceof Error ? error.message : "Search failed",
+                  ...(error instanceof RouterError && error.details
+                    ? { details: sanitizeRouterErrorDetails(error.details) }
+                    : {})
+                }
               }
             };
           }
         })
       );
-      return c.json({ requestId: c.get("requestId"), searches });
+
+      const groups: BatchSearchGroup<SearchResponse["results"][number]>[] = [];
+      const groupIndexByOutcome = new Map<number, number>();
+      searches.forEach((entry, index) => {
+        if (!entry.ok) return;
+        groupIndexByOutcome.set(index, groups.length);
+        groups.push({ query: parsed.data.queries[index]!, results: entry.out.results });
+      });
+      const budgeted = applyBatchBudget(groups, {
+        maxSnippetChars: parsed.data.maxSnippetChars,
+        maxTotalSnippetChars: parsed.data.maxTotalSnippetChars,
+        ...(parsed.data.maxTotalContentChars !== undefined
+          ? { maxTotalContentChars: parsed.data.maxTotalContentChars }
+          : {}),
+        mergeResults: parsed.data.mergeResults,
+        ...(parsed.data.maxTotalResults !== undefined
+          ? { maxTotalResults: parsed.data.maxTotalResults }
+          : {})
+      });
+      const requestId = c.get("requestId");
+
+      if (parsed.data.mergeResults) {
+        return c.json({
+          requestId,
+          results: budgeted.mergedResults ?? [],
+          searches: searches.flatMap((entry) => (entry.ok ? [] : [entry.entry])),
+          budget: budgeted.metadata
+        });
+      }
+
+      const formattedSearches = searches.map((entry, index) => {
+        if (!entry.ok) return entry.entry;
+        const groupIndex = groupIndexByOutcome.get(index)!;
+        return sanitizePublicSearchResponse({
+          ...entry.out,
+          results: budgeted.groups[groupIndex]!
+        });
+      });
+      return c.json({ requestId, searches: formattedSearches, budget: budgeted.metadata });
     }
   );
 

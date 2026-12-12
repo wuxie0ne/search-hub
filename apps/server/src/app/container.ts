@@ -108,7 +108,7 @@ export async function createContainer(config: AppConfig, logger: Logger): Promis
   const circuit = new CircuitBreaker();
   const searchCache = config.SEARCH_CACHE_ENABLED ? new TtlCache(1_000) : undefined;
   const fetchCache = new TtlCache(500);
-  const rateLimiter = new RateLimiter();
+  const rateLimiter = new RateLimiter(db);
 
   const routes = await buildRoutesFromDb(db, registry, keyPool);
   const router = new SearchRouter(routes, {
@@ -121,6 +121,7 @@ export async function createContainer(config: AppConfig, logger: Logger): Promis
     router,
     db,
     fetchCache,
+    keyPool,
     registry,
     circuit,
     config,

@@ -8,6 +8,12 @@ import {
   type SearchService
 } from "../app/search-service.js";
 import type { TokenLimitResult, TokenPrincipal } from "../http/middleware.js";
+import {
+  DEFAULT_BATCH_MAX_SNIPPET_CHARS,
+  DEFAULT_BATCH_MAX_TOTAL_SNIPPET_CHARS,
+  applyBatchBudget,
+  type BatchSearchGroup
+} from "../core/batch.js";
 import { truncateSnippet } from "../core/normalizer.js";
 import {
   FetchRequestSchema,
@@ -20,12 +26,11 @@ import {
 import { RouterError } from "../router/router.js";
 import { describeFetchError } from "../security/fetch-diagnostics.js";
 
-const SERVER_INSTRUCTIONS = `SearchHub is your unified web search and page fetch gateway.
-- Start directly with search_web (single query) or search_many (2-5 sub-queries in parallel) — you do NOT need to call get_capabilities or get_provider_status before searching unless troubleshooting or verifying filter support.
-- Filters like language, region, and freshness are best-effort unless strictFilters=true; check ignoredFilters in the response to see if any requested filter was relaxed or unsupported.
-- If search fails across all providers, inspect the structured attempts and skippedByFilters diagnostics, relax filters, or fall back to fetch_url / fetch_many on known authoritative pages.
-- Use fetch_url or fetch_many to read public HTML, Markdown, or text. For long pages, use fetch_url with headingsOnly=true and pass the target heading's offset on a second call. Follow nextOffset to continue reading. Check qualityNotes for extraction warnings, and follow hint or alternates when a read fails. For arXiv, prefer HTML or the abstract page.
-- Only call get_capabilities / get_provider_status when you need to inspect enabled providers, aggregated filter support, or circuit health.`;
+const SERVER_INSTRUCTIONS = `SearchHub is your web search and page fetch gateway.
+- Start with search_web (one query) or search_many (2-5 parallel sub-queries); no need to call get_capabilities/get_provider_status first.
+- Filters (language, region, freshness, domains) are best-effort unless strictFilters=true; check ignoredFilters.
+- On failure inspect attempts/skippedByFilter diagnostics, relax filters, or fetch known authoritative URLs with fetch_url/fetch_many instead of blindly retrying.
+- Read public HTML/Markdown/text with fetch_url/fetch_many. For long pages use headingsOnly=true then pass a heading offset; follow nextOffset, qualityNotes, hint and alternates. Prefer HTML or the abstract page for arXiv.`;
 
 interface AuthExtra {
   requestId: string | number;
@@ -183,7 +188,7 @@ export function createMcpServer(
     {
       title: "Search the web",
       description:
-        "Search configured providers through SearchHub. Use strategy=auto for hedged/fallback routing or parallel for multi-source fusion. Filters (language, region, freshness) are best-effort unless strictFilters=true; check ignoredFilters if any filter was relaxed. When all providers fail, returns structured attempts/skippedByFilters diagnostics; fall back to fetch_url/fetch_many on known authoritative URLs instead of blindly retrying.",
+        "Search configured providers. strategy=auto hedges/falls back; parallel fuses sources. Filters are best-effort unless strictFilters=true; check ignoredFilters. Failures return structured attempts/skippedByFilters diagnostics; fall back to fetch_url/fetch_many.",
       inputSchema: {
         query: z.string().trim().min(1).max(2_000),
         strategy: SearchStrategySchema.default("auto"),
@@ -229,7 +234,7 @@ export function createMcpServer(
     {
       title: "Search multiple queries",
       description:
-        "Run 1 to 5 independent search queries concurrently. Uses per-item (maxSnippetChars=500) and total response snippet budgets (maxTotalSnippetChars=8000) for batch context efficiency; filters are best-effort unless strictFilters=true.",
+        "Run 1-5 independent searches concurrently with a hard shared snippet budget (ellipses counted) split fairly across queries. Optional maxTotalContentChars bounds included page content. mergeResults dedupes URLs across queries, adds matchedQueries, and keeps per-query errors in searches.",
       inputSchema: {
         queries: z.array(z.string().trim().min(1).max(2_000)).min(1).max(5),
         strategy: SearchStrategySchema.default("auto"),
@@ -243,8 +248,21 @@ export function createMcpServer(
         excludeDomains: z.array(z.string().trim().min(1)).max(20).default([]),
         includeContent: z.boolean().default(false),
         strictFilters: z.boolean().default(false),
-        maxSnippetChars: z.number().int().min(100).max(2_000).default(500),
-        maxTotalSnippetChars: z.number().int().min(500).max(30_000).default(8_000),
+        maxSnippetChars: z
+          .number()
+          .int()
+          .min(100)
+          .max(2_000)
+          .default(DEFAULT_BATCH_MAX_SNIPPET_CHARS),
+        maxTotalSnippetChars: z
+          .number()
+          .int()
+          .min(500)
+          .max(30_000)
+          .default(DEFAULT_BATCH_MAX_TOTAL_SNIPPET_CHARS),
+        maxTotalContentChars: z.number().int().min(500).max(200_000).optional(),
+        mergeResults: z.boolean().default(false),
+        maxTotalResults: z.number().int().min(1).max(100).optional(),
         verbose: z.boolean().default(false)
       },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
@@ -284,20 +302,42 @@ export function createMcpServer(
           }
         })
       );
-      const totalItems = outcomes.reduce(
-        (sum, entry) => sum + (entry.ok ? entry.out.results.length : 0),
-        0
-      );
-      const effectivePerItem = Math.min(
-        params.maxSnippetChars,
-        Math.max(120, Math.floor(params.maxTotalSnippetChars / Math.max(1, totalItems)))
-      );
-      const searches = outcomes.map((entry) =>
-        entry.ok
-          ? formatMcpSearchResponse(entry.out, params.verbose, effectivePerItem)
-          : entry.error
-      );
-      return jsonResult({ searches });
+
+      const groups: BatchSearchGroup<SearchResponse["results"][number]>[] = [];
+      const groupIndexByOutcome = new Map<number, number>();
+      outcomes.forEach((entry, index) => {
+        if (!entry.ok) return;
+        groupIndexByOutcome.set(index, groups.length);
+        groups.push({ query: params.queries[index]!, results: entry.out.results });
+      });
+      const budgeted = applyBatchBudget(groups, {
+        maxSnippetChars: params.maxSnippetChars,
+        maxTotalSnippetChars: params.maxTotalSnippetChars,
+        ...(params.maxTotalContentChars !== undefined
+          ? { maxTotalContentChars: params.maxTotalContentChars }
+          : {}),
+        mergeResults: params.mergeResults,
+        ...(params.maxTotalResults !== undefined ? { maxTotalResults: params.maxTotalResults } : {})
+      });
+
+      if (params.mergeResults) {
+        const merged = (budgeted.mergedResults ?? []).map(({ normalizedUrl: _ignored, ...rest }) =>
+          params.verbose ? { ...rest, normalizedUrl: _ignored } : rest
+        );
+        const failures = outcomes.flatMap((entry) => (entry.ok ? [] : [entry.error]));
+        return jsonResult({ results: merged, searches: failures, budget: budgeted.metadata });
+      }
+
+      const searches = outcomes.flatMap((entry, index) => {
+        if (!entry.ok) return [entry.error];
+        const groupIndex = groupIndexByOutcome.get(index)!;
+        const budgetedOut: SearchResponse = {
+          ...entry.out,
+          results: budgeted.groups[groupIndex]!
+        };
+        return [formatMcpSearchResponse(budgetedOut, params.verbose)];
+      });
+      return jsonResult({ searches, budget: budgeted.metadata });
     }
   );
 
@@ -306,7 +346,7 @@ export function createMcpServer(
     {
       title: "Fetch public URL content",
       description:
-        "Read a public HTML, Markdown, or text page. Use headingsOnly=true for an outline, then pass a heading's offset to read that section. Use nextOffset for pagination. PDFs and binary files return guidance instead of text.",
+        "Read a public HTML, Markdown, or text page. headingsOnly=true returns an outline; then pass a heading offset to read that section. Follow nextOffset to paginate. PDFs/binary files return guidance.",
       inputSchema: FetchRequestSchema.shape,
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
     },
@@ -335,7 +375,7 @@ export function createMcpServer(
     {
       title: "Fetch multiple public URLs",
       description:
-        "Read 1 to 10 public HTML, Markdown, or text pages (up to 5 concurrently). Limits page text with maxTotalCharacters (16000 by default). Check nextOffset or the error hint and alternatives on each result.",
+        "Read 1-10 public pages concurrently (max 5 at a time) with a shared maxTotalCharacters budget. Check nextOffset or each result's hint/alternates.",
       inputSchema: {
         urls: z.array(z.url()).min(1).max(10),
         maxCharacters: z.number().int().min(200).max(50_000).default(8_000),
@@ -369,7 +409,7 @@ export function createMcpServer(
     {
       title: "Get search capabilities",
       description:
-        "List currently enabled providers, aggregated capabilities, aggregated supportedFilters, languages, and regions.",
+        "List enabled providers with aggregated capabilities, supportedFilters, languages, and regions.",
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true }
     },
@@ -386,7 +426,7 @@ export function createMcpServer(
     {
       title: "Get provider status",
       description:
-        "Inspect live usability summary (usable vs unusable reasons) and circuit state for enabled providers.",
+        "Show live usability (usable vs unusable reasons) and circuit state per enabled provider.",
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true }
     },

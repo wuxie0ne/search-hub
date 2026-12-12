@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { AppContainer } from "../app/container.js";
 import { SearchRequestSchema } from "../core/types.js";
 import { credentials, providers } from "../db/index.js";
+import type { CredentialInspection } from "../keypool/coordinator.js";
 import { credentialAad } from "../keypool/service.js";
 import { validatePublicUrl } from "../security/ssrf.js";
 import { jsonError, requireAdmin, type AppEnv } from "./middleware.js";
@@ -44,13 +45,21 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
 
   app.get("/providers", async (c) => {
     const dbProviders = await container.db.select().from(providers);
-    const dbCreds = await container.db.select().from(credentials);
+    const pools = await container.keyPool.inspectAll();
 
-    const list = container.registry.catalog().map((meta) => {
+    const list = [];
+    for (const meta of container.registry.catalog()) {
       const cfg = dbProviders.find((p) => p.code === meta.id);
-      const creds = dbCreds.filter((cr) => cr.providerCode === meta.id);
-      const activeCount = creds.filter((cr) => cr.status === "active").length;
-      return {
+      const pool = pools.find((p) => p.providerCode === meta.id) ?? {
+        credentials: [],
+        totalCredentials: 0,
+        availableCredentials: 0
+      };
+      const unavailableReasons = pool.credentials.reduce<Record<string, number>>((acc, item) => {
+        if (item.reason) acc[item.reason] = (acc[item.reason] ?? 0) + 1;
+        return acc;
+      }, {});
+      list.push({
         ...meta,
         enabled: cfg?.enabled ?? false,
         priority: cfg?.priority ?? 100,
@@ -59,11 +68,82 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
         timeoutMs: cfg?.timeoutMs ?? 10_000,
         maxRetries: cfg?.maxRetries ?? 1,
         circuitState: container.circuit.snapshot(meta.id).state,
-        credentialCount: creds.length,
-        activeCredentialCount: activeCount
+        credentialCount: pool.totalCredentials,
+        activeCredentialCount: pool.availableCredentials,
+        availableCredentialCount: pool.availableCredentials,
+        anonymousUsable: meta.credentialMode === "optional" && pool.availableCredentials === 0,
+        unavailableReasons
+      });
+    }
+    return c.json({ providers: list });
+  });
+
+  /**
+   * Operational key-pool metrics. Read-only: inspecting availability never
+   * consumes RPM, concurrency, or quota.
+   */
+  app.get("/keypool/metrics", async (c) => {
+    const now = Date.now();
+    const dbProviders = await container.db.select().from(providers);
+    const dbCreds = await container.db.select().from(credentials);
+    const pools = await container.keyPool.inspectAll(now);
+    const credentialRows = new Map(dbCreds.map((row) => [row.id, row]));
+
+    const providerMetrics = container.registry.catalog().map((meta) => {
+      const pool = pools.find((p) => p.providerCode === meta.id);
+      const items = pool?.credentials ?? [];
+      const cfg = dbProviders.find((p) => p.code === meta.id);
+      return {
+        providerCode: meta.id,
+        credentialMode: meta.credentialMode,
+        enabled: cfg?.enabled ?? false,
+        circuitState: container.circuit.snapshot(meta.id).state,
+        totalCredentials: items.length,
+        availableCredentials: items.filter((i) => i.available).length,
+        anonymousUsable: meta.credentialMode === "optional" && items.every((i) => !i.available),
+        inflight: items.reduce((sum, i) => sum + i.usage.inflight, 0),
+        rpmUsed: items.reduce((sum, i) => sum + i.usage.rpmUsed, 0),
+        dailyUsed: items.reduce((sum, i) => sum + i.usage.dailyUsed, 0),
+        monthlyUsed: items.reduce((sum, i) => sum + i.usage.monthlyUsed, 0),
+        cooldownCredentials: items.filter((i) => i.effectiveStatus === "cooldown").length
       };
     });
-    return c.json({ providers: list });
+
+    const credentialMetrics = pools.flatMap((pool) =>
+      pool.credentials.map((inspection) => {
+        const row = credentialRows.get(inspection.credentialId);
+        return {
+          ...inspection,
+          rpmLimit: row?.rpmLimit ?? null,
+          maxConcurrency: row?.maxConcurrency ?? null,
+          dailyQuota: row?.dailyQuota ?? null,
+          monthlyQuota: row?.monthlyQuota ?? null,
+          totalRequests: row?.totalRequests ?? 0,
+          totalSuccess: row?.totalSuccess ?? 0,
+          totalFailures: row?.totalFailures ?? 0,
+          lastUsedAt: row?.lastUsedAt?.toISOString() ?? null,
+          lastSuccessAt: row?.lastSuccessAt?.toISOString() ?? null,
+          lastErrorAt: row?.lastErrorAt?.toISOString() ?? null,
+          lastError: row?.lastError ?? null,
+          cooldownUntil: row?.cooldownUntil?.toISOString() ?? null
+        };
+      })
+    );
+
+    return c.json({
+      generatedAt: new Date(now).toISOString(),
+      totals: {
+        providers: providerMetrics.length,
+        credentials: credentialMetrics.length,
+        availableCredentials: credentialMetrics.filter((i) => i.available).length,
+        inflight: credentialMetrics.reduce((sum, i) => sum + i.usage.inflight, 0),
+        rpmUsed: credentialMetrics.reduce((sum, i) => sum + i.usage.rpmUsed, 0),
+        dailyUsed: credentialMetrics.reduce((sum, i) => sum + i.usage.dailyUsed, 0),
+        monthlyUsed: credentialMetrics.reduce((sum, i) => sum + i.usage.monthlyUsed, 0)
+      },
+      providers: providerMetrics,
+      credentials: credentialMetrics
+    });
   });
 
   app.patch("/providers/:code", async (c) => {
@@ -162,13 +242,32 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
           .where(eq(credentials.providerCode, providerFilter))
       : await container.db.select().from(credentials);
 
+    const inspections = new Map<string, CredentialInspection>();
+    for (const code of new Set(rows.map((r) => r.providerCode))) {
+      const pool = await container.keyPool.inspect(code);
+      for (const item of pool.credentials) inspections.set(item.credentialId, item);
+    }
+
     const items = rows.map((r) => {
-      const snap = container.keyPool.coordinator.snapshot(r.id);
+      const inspection = inspections.get(r.id);
+      const usage = inspection?.usage ?? {
+        inflight: 0,
+        rpmUsed: 0,
+        dailyUsed: 0,
+        monthlyUsed: 0
+      };
       return {
         id: r.id,
         providerCode: r.providerCode,
         alias: r.alias,
         status: r.status,
+        operatorStatus:
+          inspection?.operatorStatus ?? (r.status === "disabled" ? "disabled" : "enabled"),
+        healthStatus: inspection?.healthStatus ?? r.status,
+        effectiveStatus: inspection?.effectiveStatus ?? r.status,
+        available: inspection?.available ?? false,
+        unavailableReason: inspection?.reason ?? null,
+        cooldownRemainingMs: inspection?.cooldownRemainingMs ?? 0,
         weight: r.weight,
         rpmLimit: r.rpmLimit,
         maxConcurrency: r.maxConcurrency,
@@ -182,7 +281,7 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
         lastErrorAt: r.lastErrorAt?.toISOString() ?? null,
         lastError: r.lastError,
         cooldownUntil: r.cooldownUntil?.toISOString() ?? null,
-        ...snap
+        ...usage
       };
     });
     return c.json({ credentials: items });

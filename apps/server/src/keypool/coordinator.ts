@@ -1,3 +1,6 @@
+import { inArray } from "drizzle-orm";
+import { quotaWindows, type AppDatabase } from "../db/index.js";
+
 export interface CredentialCandidate {
   readonly id: string;
   readonly providerCode: string;
@@ -25,17 +28,125 @@ export interface CredentialUsageSnapshot {
   readonly monthlyUsed: number;
 }
 
+/**
+ * Why a credential cannot take a new request right now. `null` means available.
+ * Operator-owned states (`disabled`) are kept distinct from health-derived
+ * states (`invalid`, `exhausted`, `cooldown`) and from capacity limits.
+ */
+export type CredentialUnavailableReason =
+  | "disabled"
+  | "invalid"
+  | "exhausted"
+  | "cooldown"
+  | "concurrency"
+  | "rpm_limit"
+  | "daily_quota"
+  | "monthly_quota";
+
+export interface CredentialInspection {
+  readonly credentialId: string;
+  readonly providerCode: string;
+  readonly alias: string;
+  /** Status after auto-recovering expired cooldowns, without writing to the DB. */
+  readonly effectiveStatus: CredentialCandidate["status"];
+  /** Operator intent: only an explicit operator action can change this. */
+  readonly operatorStatus: "enabled" | "disabled";
+  /** Health-derived state, independent of operator intent. */
+  readonly healthStatus: Exclude<CredentialCandidate["status"], "disabled">;
+  readonly available: boolean;
+  readonly reason: CredentialUnavailableReason | null;
+  readonly cooldownRemainingMs: number;
+  readonly usage: CredentialUsageSnapshot;
+}
+
+export interface KeyPoolCoordinatorOptions {
+  /** Default lease TTL in milliseconds (defaults to 60s). */
+  readonly leaseTtlMs?: number;
+}
+
 interface LeaseEntry {
   readonly credentialId: string;
   readonly expiresAt: number;
 }
 
+interface QuotaWindow {
+  count: number;
+  /** Epoch ms at which the original (day/month) window closes. */
+  resetAt: number;
+}
+
+const DAILY_NAMESPACE = "credential-daily";
+const MONTHLY_NAMESPACE = "credential-monthly";
+
+function nextUtcDay(now: number): number {
+  const d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+}
+
+function nextUtcMonth(now: number): number {
+  const d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+}
+
 export class KeyPoolCoordinator {
   readonly #leases = new Map<string, LeaseEntry>();
   readonly #rpmHits = new Map<string, number[]>();
-  readonly #daily = new Map<string, { day: string; count: number }>();
-  readonly #monthly = new Map<string, { month: string; count: number }>();
+  readonly #daily = new Map<string, QuotaWindow>();
+  readonly #monthly = new Map<string, QuotaWindow>();
   readonly #cursors = new Map<string, number>();
+  readonly #db: AppDatabase | undefined;
+
+  constructor(
+    readonly options: KeyPoolCoordinatorOptions = {},
+    db?: AppDatabase
+  ) {
+    this.#db = db;
+    this.#hydrate();
+  }
+
+  /** Restore persisted daily/monthly counters, keeping their original reset times. */
+  #hydrate(): void {
+    if (!this.#db) return;
+    const rows = this.#db
+      .select()
+      .from(quotaWindows)
+      .where(inArray(quotaWindows.namespace, [DAILY_NAMESPACE, MONTHLY_NAMESPACE]))
+      .all();
+    for (const row of rows) {
+      const target = row.namespace === DAILY_NAMESPACE ? this.#daily : this.#monthly;
+      target.set(row.key, { count: row.count, resetAt: row.resetAt.getTime() });
+    }
+  }
+
+  #persist(namespace: string, credentialId: string, window: QuotaWindow): void {
+    if (!this.#db) return;
+    const resetAt = new Date(window.resetAt);
+    const updatedAt = new Date();
+    this.#db
+      .insert(quotaWindows)
+      .values({ namespace, key: credentialId, count: window.count, resetAt, updatedAt })
+      .onConflictDoUpdate({
+        target: [quotaWindows.namespace, quotaWindows.key],
+        set: { count: window.count, resetAt, updatedAt }
+      })
+      .run();
+  }
+
+  #bump(
+    namespace: string,
+    map: Map<string, QuotaWindow>,
+    credentialId: string,
+    now: number,
+    resetAt: number
+  ): void {
+    const current = map.get(credentialId);
+    const window: QuotaWindow =
+      current && current.resetAt > now
+        ? { count: current.count + 1, resetAt: current.resetAt }
+        : { count: 1, resetAt };
+    map.set(credentialId, window);
+    this.#persist(namespace, credentialId, window);
+  }
 
   #prune(now: number): void {
     for (const [leaseId, entry] of this.#leases) {
@@ -58,15 +169,13 @@ export class KeyPoolCoordinator {
   }
 
   #dailyCount(credentialId: string, now: number): number {
-    const day = new Date(now).toISOString().slice(0, 10);
     const rec = this.#daily.get(credentialId);
-    return rec && rec.day === day ? rec.count : 0;
+    return rec && rec.resetAt > now ? rec.count : 0;
   }
 
   #monthlyCount(credentialId: string, now: number): number {
-    const month = new Date(now).toISOString().slice(0, 7);
     const rec = this.#monthly.get(credentialId);
-    return rec && rec.month === month ? rec.count : 0;
+    return rec && rec.resetAt > now ? rec.count : 0;
   }
 
   snapshot(credentialId: string, now = Date.now()): CredentialUsageSnapshot {
@@ -79,27 +188,95 @@ export class KeyPoolCoordinator {
     };
   }
 
+  #evaluate(
+    candidate: CredentialCandidate,
+    now: number
+  ): Pick<
+    CredentialInspection,
+    "effectiveStatus" | "operatorStatus" | "healthStatus" | "reason" | "cooldownRemainingMs"
+  > {
+    const cooldownUntil = candidate.cooldownUntil?.getTime() ?? null;
+    const cooldownRemainingMs =
+      candidate.status === "cooldown" && cooldownUntil !== null && cooldownUntil > now
+        ? cooldownUntil - now
+        : 0;
+    const effectiveStatus: CredentialCandidate["status"] =
+      candidate.status === "cooldown" && cooldownRemainingMs === 0 ? "active" : candidate.status;
+
+    const base = {
+      effectiveStatus,
+      operatorStatus:
+        candidate.status === "disabled" ? ("disabled" as const) : ("enabled" as const),
+      // A disabled credential keeps its health signal in the DB, but the
+      // operator state wins for availability and is reported separately.
+      healthStatus: (candidate.status === "disabled" ? "active" : effectiveStatus) as Exclude<
+        CredentialCandidate["status"],
+        "disabled"
+      >,
+      cooldownRemainingMs
+    };
+
+    if (candidate.status === "disabled") return { ...base, reason: "disabled" };
+    if (candidate.status === "invalid") return { ...base, reason: "invalid" };
+    if (effectiveStatus === "cooldown") return { ...base, reason: "cooldown" };
+    if (candidate.status === "exhausted") return { ...base, reason: "exhausted" };
+    if (this.#inflightCount(candidate.id) >= candidate.maxConcurrency) {
+      return { ...base, reason: "concurrency" };
+    }
+    if (
+      candidate.rpmLimit !== null &&
+      (this.#rpmHits.get(candidate.id)?.length ?? 0) >= candidate.rpmLimit
+    ) {
+      return { ...base, reason: "rpm_limit" };
+    }
+    if (
+      candidate.dailyQuota !== null &&
+      this.#dailyCount(candidate.id, now) >= candidate.dailyQuota
+    ) {
+      return { ...base, reason: "daily_quota" };
+    }
+    if (
+      candidate.monthlyQuota !== null &&
+      this.#monthlyCount(candidate.id, now) >= candidate.monthlyQuota
+    ) {
+      return { ...base, reason: "monthly_quota" };
+    }
+    return { ...base, reason: null };
+  }
+
+  /**
+   * Read-only availability probe. Never takes a lease, bumps RPM, or consumes
+   * quota. Safe to call from status/capabilities endpoints.
+   */
+  inspect(candidates: readonly CredentialCandidate[], now = Date.now()): CredentialInspection[] {
+    this.#prune(now);
+    return candidates.map((candidate) => {
+      const evaluated = this.#evaluate(candidate, now);
+      return {
+        credentialId: candidate.id,
+        providerCode: candidate.providerCode,
+        alias: candidate.alias,
+        ...evaluated,
+        available: evaluated.reason === null,
+        usage: {
+          inflight: this.#inflightCount(candidate.id),
+          rpmUsed: this.#rpmHits.get(candidate.id)?.length ?? 0,
+          dailyUsed: this.#dailyCount(candidate.id, now),
+          monthlyUsed: this.#monthlyCount(candidate.id, now)
+        }
+      };
+    });
+  }
+
   acquire(
     providerCode: string,
     candidates: readonly CredentialCandidate[],
     leaseId: string,
-    ttlMs = 60_000,
+    ttlMs = this.options.leaseTtlMs ?? 60_000,
     now = Date.now()
   ): CredentialLease | null {
     this.#prune(now);
-    const eligible = candidates.filter((c) => {
-      if (c.status === "disabled" || c.status === "invalid" || c.status === "exhausted") {
-        return false;
-      }
-      if (c.status === "cooldown" && c.cooldownUntil && c.cooldownUntil.getTime() > now) {
-        return false;
-      }
-      if (this.#inflightCount(c.id) >= c.maxConcurrency) return false;
-      if (c.rpmLimit !== null && (this.#rpmHits.get(c.id)?.length ?? 0) >= c.rpmLimit) return false;
-      if (c.dailyQuota !== null && this.#dailyCount(c.id, now) >= c.dailyQuota) return false;
-      if (c.monthlyQuota !== null && this.#monthlyCount(c.id, now) >= c.monthlyQuota) return false;
-      return true;
-    });
+    const eligible = candidates.filter((c) => this.#evaluate(c, now).reason === null);
 
     if (eligible.length === 0) return null;
 
@@ -118,16 +295,8 @@ export class KeyPoolCoordinator {
     hits.push(now);
     this.#rpmHits.set(chosen.id, hits);
 
-    const day = new Date(now).toISOString().slice(0, 10);
-    const dRec = this.#daily.get(chosen.id);
-    this.#daily.set(chosen.id, { day, count: dRec && dRec.day === day ? dRec.count + 1 : 1 });
-
-    const month = new Date(now).toISOString().slice(0, 7);
-    const mRec = this.#monthly.get(chosen.id);
-    this.#monthly.set(chosen.id, {
-      month,
-      count: mRec && mRec.month === month ? mRec.count + 1 : 1
-    });
+    this.#bump(DAILY_NAMESPACE, this.#daily, chosen.id, now, nextUtcDay(now));
+    this.#bump(MONTHLY_NAMESPACE, this.#monthly, chosen.id, now, nextUtcMonth(now));
 
     return { leaseId, credentialId: chosen.id, providerCode, expiresAt: now + ttlMs };
   }
