@@ -11,8 +11,10 @@ import {
   isFetchExtract,
   kindLabel,
   MAX_DISCOVERY_QUERY,
+  MAX_TOPIC,
   normalizeDiscoveryQuery,
   normalizePagesInput,
+  normalizeTopic,
   parsePagesInput,
   qualityNoteTone,
   sanitizePreviewText,
@@ -219,7 +221,8 @@ describe("createFetchForm", () => {
       section: "",
       extract: "",
       discover: false,
-      discoveryQuery: ""
+      discoveryQuery: "",
+      query: ""
     });
     expect(createFetchForm({ headingsOnly: true }).headingsOnly).toBe(true);
   });
@@ -253,6 +256,38 @@ describe("extract enum and discovery query", () => {
   });
 });
 
+describe("query focus hint", () => {
+  it("trims and bounds the query", () => {
+    expect(normalizeTopic("  rate limiting  ")).toBe("rate limiting");
+    expect(normalizeTopic("   ")).toBe("");
+    expect(normalizeTopic("y".repeat(500))).toHaveLength(MAX_TOPIC);
+  });
+
+  it("stays independent from find and discovery", () => {
+    const payload = buildFetchPayload(
+      createFetchForm({ url: "https://a.dev", find: "install", query: "  hooks  " })
+    );
+
+    expect(payload.query).toBe("hooks");
+    expect(payload.find).toBe("install");
+    expect("discover" in payload).toBe(false);
+    expect("discoveryQuery" in payload).toBe(false);
+  });
+
+  it("keeps query while discovery is enabled", () => {
+    const payload = buildFetchPayload(
+      createFetchForm({
+        url: "https://a.dev",
+        discover: true,
+        discoveryQuery: "docs",
+        query: "routing"
+      })
+    );
+
+    expect(payload).toMatchObject({ discover: true, discoveryQuery: "docs", query: "routing" });
+  });
+});
+
 describe("buildFetchPayload advanced options", () => {
   it("omits every optional field by default", () => {
     const payload = buildFetchPayload(createFetchForm({ url: "https://a.dev/x" }));
@@ -263,7 +298,7 @@ describe("buildFetchPayload advanced options", () => {
       headingsOnly: false,
       offset: 0
     });
-    for (const key of ["section", "extract", "discover", "discoveryQuery"] as const) {
+    for (const key of ["section", "extract", "discover", "discoveryQuery", "query"] as const) {
       expect(key in payload).toBe(false);
     }
   });

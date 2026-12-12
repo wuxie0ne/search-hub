@@ -68,6 +68,17 @@ export function normalizeDiscoveryQuery(input: string): string {
   return input.trim().slice(0, MAX_DISCOVERY_QUERY);
 }
 
+export const MAX_TOPIC = 300;
+
+/**
+ * Trim and bound the optional query hint used to focus excerpts.
+ * Unlike `find` (literal matches) it narrows which passages are surfaced,
+ * and unlike `discoveryQuery` it never switches the request into link discovery.
+ */
+export function normalizeTopic(input: string): string {
+  return input.trim().slice(0, MAX_TOPIC);
+}
+
 export interface FetchRequestPayload {
   url: string;
   maxCharacters: number;
@@ -80,6 +91,7 @@ export interface FetchRequestPayload {
   extract?: FetchExtract;
   discover?: boolean;
   discoveryQuery?: string;
+  query?: string;
 }
 
 export interface FetchForm {
@@ -94,6 +106,7 @@ export interface FetchForm {
   extract: FetchExtractChoice;
   discover: boolean;
   discoveryQuery: string;
+  query: string;
 }
 
 export const MIN_PAGE_SIZE = 200;
@@ -113,6 +126,7 @@ export function createFetchForm(overrides: Partial<FetchForm> = {}): FetchForm {
     extract: "",
     discover: false,
     discoveryQuery: "",
+    query: "",
     ...overrides
   };
 }
@@ -164,6 +178,8 @@ export function buildFetchPayload(form: FetchForm): FetchRequestPayload {
     const discoveryQuery = normalizeDiscoveryQuery(form.discoveryQuery);
     if (discoveryQuery) payload.discoveryQuery = discoveryQuery;
   }
+  const query = normalizeTopic(form.query);
+  if (query) payload.query = query;
   return payload;
 }
 

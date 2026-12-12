@@ -4,9 +4,11 @@ import {
   type DeveloperQueryProfile
 } from "./developer-query.js";
 import { domainQuality, hostOf, pathOf } from "./domain-quality.js";
+import { classifySource } from "./source-quality.js";
 export * from "./developer-query.js";
 export { domainQuality } from "./domain-quality.js";
-import type { SearchResult } from "./types.js";
+export { classifySource } from "./source-quality.js";
+import type { SearchResult, SourceKind } from "./types.js";
 
 export interface RelevanceSignals {
   readonly coverage: number;
@@ -17,9 +19,25 @@ export interface RelevanceSignals {
   readonly release: number;
   readonly domainQuality: number;
   readonly consensus: number;
+  readonly source: number;
+  readonly sourceKind: SourceKind;
   readonly duplicate: number;
   readonly score: number;
 }
+
+/** Opt-in ranking controls. Omitted options keep the historical ordering untouched. */
+export interface RerankOptions {
+  /** Weight official repositories/docs above aggregators and mirrors for developer intents. */
+  readonly sourceQuality?: boolean;
+}
+
+const SOURCE_SIGNAL: Readonly<Record<SourceKind, number>> = {
+  official: 1,
+  repository: 0.8,
+  community: 0.55,
+  aggregator: 0.1,
+  other: 0.5
+};
 
 export interface ScoredResult {
   readonly result: SearchResult;
@@ -29,7 +47,7 @@ export interface ScoredResult {
 
 const WEIGHTS: Record<
   DeveloperIntent,
-  Readonly<Record<keyof Omit<RelevanceSignals, "duplicate" | "score">, number>>
+  Readonly<Record<keyof Omit<RelevanceSignals, "duplicate" | "score" | "sourceKind">, number>>
 > = {
   general: {
     coverage: 0.55,
@@ -39,7 +57,8 @@ const WEIGHTS: Record<
     issue: 0,
     release: 0,
     domainQuality: 0.35,
-    consensus: 0.1
+    consensus: 0.1,
+    source: 0
   },
   error_debug: {
     coverage: 0.24,
@@ -49,7 +68,8 @@ const WEIGHTS: Record<
     issue: 0.16,
     release: 0.04,
     domainQuality: 0.15,
-    consensus: 0.05
+    consensus: 0.05,
+    source: 0.04
   },
   issue_tracking: {
     coverage: 0.26,
@@ -59,7 +79,8 @@ const WEIGHTS: Record<
     issue: 0.24,
     release: 0.06,
     domainQuality: 0.15,
-    consensus: 0.05
+    consensus: 0.05,
+    source: 0.04
   },
   version_release: {
     coverage: 0.22,
@@ -69,7 +90,8 @@ const WEIGHTS: Record<
     issue: 0.06,
     release: 0.22,
     domainQuality: 0.11,
-    consensus: 0.05
+    consensus: 0.05,
+    source: 0.04
   },
   api_docs: {
     coverage: 0.26,
@@ -79,7 +101,8 @@ const WEIGHTS: Record<
     issue: 0.04,
     release: 0.06,
     domainQuality: 0.2,
-    consensus: 0.05
+    consensus: 0.05,
+    source: 0.08
   }
 };
 
@@ -223,7 +246,12 @@ function consensusSignal(result: SearchResult): number {
   return clamp01((result.providers.length - 1) / 2);
 }
 
-function scoreOne(profile: DeveloperQueryProfile, result: SearchResult): RelevanceSignals {
+function scoreOne(
+  query: string,
+  profile: DeveloperQueryProfile,
+  result: SearchResult,
+  sourceQuality: boolean
+): RelevanceSignals {
   const title = result.title.toLowerCase();
   const snippet = result.snippet.toLowerCase();
   const content = (result.content ?? "").slice(0, 2_000).toLowerCase();
@@ -244,7 +272,10 @@ function scoreOne(profile: DeveloperQueryProfile, result: SearchResult): Relevan
     ? releaseSignal(host, path, title, text, official, version)
     : 0;
   const consensus = consensusSignal(result);
+  const sourceKind = result.sourceKind ?? classifySource(query, result);
+  const source = SOURCE_SIGNAL[sourceKind] ?? 0.5;
   const weights = WEIGHTS[profile.intent];
+  const sourceWeight = sourceQuality ? weights.source : 0;
   const score =
     coverage * weights.coverage +
     exactError * weights.exactError +
@@ -253,7 +284,8 @@ function scoreOne(profile: DeveloperQueryProfile, result: SearchResult): Relevan
     issue * weights.issue +
     release * weights.release +
     quality * weights.domainQuality +
-    consensus * weights.consensus;
+    consensus * weights.consensus +
+    (source - 0.5) * sourceWeight;
   return {
     coverage,
     exactError,
@@ -263,17 +295,24 @@ function scoreOne(profile: DeveloperQueryProfile, result: SearchResult): Relevan
     release,
     domainQuality: quality,
     consensus,
+    source,
+    sourceKind,
     duplicate: 0,
     score: Number(score.toFixed(6))
   };
 }
 
 /** Score each result without reordering, exposing the deterministic signal breakdown. */
-export function scoreResults(query: string, results: readonly SearchResult[]): ScoredResult[] {
+export function scoreResults(
+  query: string,
+  results: readonly SearchResult[],
+  options: RerankOptions = {}
+): ScoredResult[] {
   const profile = parseDeveloperQuery(query);
+  const sourceQuality = options.sourceQuality ?? false;
   return results.map((result, originalIndex) => ({
     result,
-    signals: scoreOne(profile, result),
+    signals: scoreOne(query, profile, result, sourceQuality),
     originalIndex
   }));
 }
@@ -334,12 +373,17 @@ function dedupe(scored: readonly ScoredResult[]): ScoredResult[] {
 }
 
 /** Rerank fused results with deterministic developer-relevance signals and conservative general behavior. */
-export function rerank(query: string, results: readonly SearchResult[]): SearchResult[] {
+export function rerank(
+  query: string,
+  results: readonly SearchResult[],
+  options: RerankOptions = {}
+): SearchResult[] {
   if (results.length <= 1) return [...results];
   const profile = parseDeveloperQuery(query);
+  const sourceQuality = options.sourceQuality ?? false;
   const scored = results.map((result, originalIndex) => ({
     result,
-    signals: scoreOne(profile, result),
+    signals: scoreOne(query, profile, result, sourceQuality),
     originalIndex
   }));
   const unique = dedupe(scored);
@@ -388,7 +432,7 @@ export function rerank(query: string, results: readonly SearchResult[]): SearchR
 export function needsMoreEvidence(query: string, results: readonly SearchResult[]): boolean {
   if (results.length === 0) return true;
   const profile = parseDeveloperQuery(query);
-  const scored = results.map((result) => scoreOne(profile, result));
+  const scored = results.map((result) => scoreOne(query, profile, result, false));
   const topScore = Math.max(...scored.map((signals) => signals.score));
   const topCoverage = Math.max(...scored.map((signals) => signals.coverage));
 

@@ -272,7 +272,7 @@ export function runBenchmark(
   const cases = file.cases.map((benchmarkCase): CaseReport => {
     const baselineItems = supplied?.get(benchmarkCase.id) ?? benchmarkCase.results;
     const baseline = baselineItems.map(toSearchResult);
-    const reranked = rerank(benchmarkCase.query, baseline);
+    const reranked = rerank(benchmarkCase.query, baseline, { sourceQuality: true });
     return {
       id: benchmarkCase.id,
       query: benchmarkCase.query,

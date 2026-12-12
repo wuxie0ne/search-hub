@@ -5,6 +5,7 @@ import { toast } from "@/composables/useFeedback";
 
 const form = ref({
   qualityRouting: false,
+  autoRefine: true,
   autoMaxProviders: 2,
   parallelMaxProviders: 3,
   searchTimeoutMs: 30000
@@ -100,7 +101,16 @@ onMounted(load);
           >开发者查询相关性排序（实验性）
           <span class="block mt-1 text-[12px]" style="color: var(--muted)"
             >适用于通用搜索的 Auto 和 Parallel 模式。匹配不足时，Auto
-            会等待慢渠道，结果达到最低条数后最多再请求一个渠道，可能增加延迟和费用。</span
+            会等待慢渠道，结果达到最低条数后最多再请求一个渠道，可能增加等待时间。</span
+          >
+        </span>
+      </label>
+      <label class="flex items-start gap-3 text-[13px]">
+        <input type="checkbox" v-model="form.autoRefine" class="mt-1" />
+        <span
+          >自动补充搜索
+          <span class="block mt-1 text-[12px]" style="color: var(--muted)"
+            >自动模式下，若缺少目标版本、报错或文档证据，最多追加两次搜索，共用 1.8 秒预算。</span
           >
         </span>
       </label>

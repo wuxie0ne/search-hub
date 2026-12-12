@@ -3,8 +3,8 @@
 - [x] 1.2 Aggregate quality diagnostics and assess real searches locally
 
 ## 2. Evidence
-- [ ] 2.1 Focus excerpts and classify sources
-- [ ] 2.2 Bound automatic refinement and expose a switch
+- [x] 2.1 Focus excerpts and classify sources
+- [x] 2.2 Bound automatic refinement and expose a switch
 
 ## 3. Deep reads
 - [ ] 3.1 Improve GitHub reading and version discovery

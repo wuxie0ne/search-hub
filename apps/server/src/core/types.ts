@@ -69,6 +69,7 @@ export const FetchRequestSchema = z
       .regex(/^[1-9]\d{0,4}(?:-[1-9]\d{0,4})?$/)
       .optional()
       .describe("PDF page or inclusive range, up to 20 pages"),
+    query: z.string().trim().min(1).max(300).optional(),
     section: z.string().trim().min(1).max(300).optional(),
     extract: z.enum(["tables", "codeBlocks", "links"]).optional(),
     discover: z.boolean().optional(),
@@ -90,7 +91,9 @@ export const FetchRequestSchema = z
 
 export type FetchRequest = z.infer<typeof FetchRequestSchema>;
 
+export type SourceKind = "official" | "repository" | "community" | "aggregator" | "other";
 export interface SearchResult {
+  readonly sourceKind?: SourceKind;
   readonly title: string;
   readonly url: string;
   readonly normalizedUrl: string;

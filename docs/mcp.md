@@ -101,3 +101,9 @@ Pi client configuration has changed across versions. The template uses the commo
 ## GitHub sources
 
 Use a public repository URL to read metadata and a README preview. Directory trees, releases, individual release tags and commit pages have bounded Markdown views. A commit preview includes a limited file list and at most three patch snippets. Follow links to the original files for complete code. Blob URLs use raw text. GitHub's public API may limit requests independently of the gateway. Inspect `qualityNotes` for missing sections and `retryAfterSec` when available.
+
+### Targeted technical questions
+
+For a long document, call `fetch_url` with `{"url":"https://nodejs.org/api/dns.html","query":"lookup all addresses","maxCharacters":2000}`. Read `matches` for locally ranked passages with heading and character offset. `maxMatches` defaults to five for passages. A section or extract narrows the text before ranking. An explicit `find` takes precedence. Follow quality notes when nothing matches.
+
+The `sourceKind` hint distinguishes official, repository, community, aggregator and other sources. Check the actual URL and version before citing. Auto searches may spend up to two additional requests on missing developer evidence. The attempts carry `refinement: true` in verbose output. Disable automatic follow-ups in routing settings with `autoRefine: false`. This is independent of the opt-in `qualityRouting` scoring switch.

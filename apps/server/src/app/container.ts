@@ -113,11 +113,14 @@ export async function createContainer(config: AppConfig, logger: Logger): Promis
   const rateLimiter = new RateLimiter(db);
 
   const routes = await buildRoutesFromDb(db, registry, keyPool);
+  const storedRouting =
+    (await db.query.settings.findFirst({ where: eq(settings.key, "routing") }))?.valueJson ?? {};
   const router = new SearchRouter(routes, {
     searchConcurrency: config.SEARCH_CONCURRENCY ?? 6,
     circuit,
     ...(searchCache ? { cache: searchCache } : {}),
-    searchTimeoutMs: config.SEARCH_TIMEOUT_MS
+    searchTimeoutMs: config.SEARCH_TIMEOUT_MS,
+    autoRefine: storedRouting.autoRefine !== false
   });
 
   const searchService = new SearchService({
@@ -141,6 +144,7 @@ export async function createContainer(config: AppConfig, logger: Logger): Promis
       const v = row.valueJson;
       router.updatePolicy({
         qualityRouting: v.qualityRouting === true,
+        autoRefine: v.autoRefine !== false,
         ...(typeof v.autoMaxProviders === "number" ? { autoMaxProviders: v.autoMaxProviders } : {}),
         ...(typeof v.parallelMaxProviders === "number"
           ? { parallelMaxProviders: v.parallelMaxProviders }

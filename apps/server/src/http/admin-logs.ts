@@ -11,6 +11,7 @@ import { jsonError, requireAdmin, type AppEnv } from "./middleware.js";
 const RoutingSettingsSchema = z
   .object({
     qualityRouting: z.boolean().optional(),
+    autoRefine: z.boolean().optional(),
     autoMaxProviders: z.number().int().min(1).max(5).optional(),
     parallelMaxProviders: z.number().int().min(1).max(5).optional(),
     searchTimeoutMs: z.number().int().min(1_000).max(120_000).optional()
@@ -211,6 +212,8 @@ export function createAdminLogsAndSettingsRoutes(container: AppContainer): Hono<
   app.get("/settings", async (c) => {
     const rows = await container.db.select().from(settings);
     const routing = rows.find((r) => r.key === "routing")?.valueJson ?? {
+      qualityRouting: false,
+      autoRefine: true,
       autoMaxProviders: 2,
       parallelMaxProviders: 3,
       searchTimeoutMs: container.config.SEARCH_TIMEOUT_MS

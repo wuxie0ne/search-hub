@@ -177,6 +177,7 @@ it("can seek one additional source for weak developer evidence, then cache the i
   const router = new SearchRouter(routes, {
     circuit: new CircuitBreaker(),
     autoMaxProviders: 1,
+    autoRefine: false,
     cache: new TtlCache()
   });
   const input = SearchRequestSchema.parse({

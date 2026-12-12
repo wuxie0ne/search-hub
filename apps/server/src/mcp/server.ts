@@ -403,7 +403,7 @@ export function createMcpServer(
     {
       title: "Fetch public URL content",
       description:
-        "Read a public HTML, Markdown, or text page. headingsOnly=true returns an outline; then pass a heading offset to read that section. Follow nextOffset to paginate. Use discover=true with discoveryQuery to find documentation links, section for a heading, extract for tables/codeBlocks/links, find for literal matches, startLine/endLine for source and pages for PDF ranges.",
+        "Read a public HTML, Markdown, or text page. headingsOnly=true returns an outline; then pass a heading offset to read that section. Follow nextOffset to paginate. Use discover=true with discoveryQuery to find documentation links, section for a heading, extract for tables/codeBlocks/links, query for ranked passages in matches, find for literal matches, startLine/endLine for source and pages for PDF ranges.",
       inputSchema: FetchRequestSchema.shape,
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
     },

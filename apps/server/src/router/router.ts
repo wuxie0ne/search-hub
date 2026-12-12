@@ -1,3 +1,4 @@
+import { classifySource } from "../core/source-quality.js";
 import { rerank, needsMoreEvidence } from "../core/relevance.js";
 import { createHash } from "node:crypto";
 import {
@@ -5,10 +6,11 @@ import {
   filterNegativeTerms,
   normalizeProviderResults,
   parseInlineQueryOperators,
-  relaxBooleanQuery,
   type InlineQueryOperators
 } from "../core/normalizer.js";
 import { reciprocalRankFusion, type WeightedResultList } from "../core/ranking.js";
+import { markRefinement } from "../core/refine.js";
+import { refineSearch } from "./refinement.js";
 import { BusyError, WorkLimit } from "../app/limit.js";
 import {
   ProviderError,
@@ -47,6 +49,12 @@ export interface RouterOptions {
   readonly autoSoftTimeoutMs?: number;
   readonly qualityRouting?: boolean;
   /**
+   * Smart search compensation for `auto` runs: when the first fusion still lacks
+   * developer-grade evidence, issue up to two deterministic follow-up queries.
+   * Defaults to `true`.
+   */
+  readonly autoRefine?: boolean;
+  /**
    * Maximum number of *actual* concurrent upstream `route.execute` calls.
    * Defaults to 6. Extra work waits FIFO in a bounded queue instead of
    * hammering providers (or the local network) with unbounded parallelism.
@@ -71,12 +79,16 @@ export interface RouterResult {
   readonly status?: SearchResponse["status"];
 }
 
-interface RouteRunOptions {
+export interface RouteRunOptions {
   readonly overrideInput?: SearchRequest;
   /** Extra abort gate for hedged (soft-timeout) execution. */
   readonly hedgeSignal?: AbortSignal;
   /** Tracks hedged routes that already produced a terminal outcome. */
   readonly settled?: Set<string>;
+  /** Mark recorded attempts as smart-search refinement calls. */
+  readonly refinement?: boolean;
+  /** Compensation calls must never move the circuit breaker. */
+  readonly skipCircuit?: boolean;
 }
 
 interface CachedRouterEntry extends RouterResult {
@@ -215,6 +227,7 @@ export class SearchRouter {
   #searchTimeoutMs: number;
   readonly #autoSoftTimeoutMs: number;
   #qualityRouting: boolean;
+  #autoRefine: boolean;
   readonly #limit: WorkLimit;
   /** Coalescing-only cache: TTL 0, entries are never stored, only in-flight loads. */
   readonly #flights = new TtlCache(1_000);
@@ -222,6 +235,7 @@ export class SearchRouter {
 
   constructor(routes: readonly ProviderRoute[], options: RouterOptions) {
     this.#qualityRouting = options.qualityRouting ?? false;
+    this.#autoRefine = options.autoRefine ?? true;
     this.#routes = routes;
     this.#circuit = options.circuit;
     if (options.cache) this.#cache = options.cache;
@@ -245,11 +259,13 @@ export class SearchRouter {
 
   updatePolicy(policy: {
     qualityRouting?: boolean;
+    autoRefine?: boolean;
     autoMaxProviders?: number;
     parallelMaxProviders?: number;
     searchTimeoutMs?: number;
   }): void {
     if (policy.qualityRouting !== undefined) this.#qualityRouting = policy.qualityRouting;
+    if (policy.autoRefine !== undefined) this.#autoRefine = policy.autoRefine;
     if (policy.autoMaxProviders !== undefined) this.#autoMaxProviders = policy.autoMaxProviders;
     if (policy.parallelMaxProviders !== undefined) {
       this.#parallelMaxProviders = policy.parallelMaxProviders;
@@ -375,10 +391,12 @@ export class SearchRouter {
       const hedgeSignal = runOptions.hedgeSignal;
       const isCancelled = () => Boolean(hedgeSignal?.aborted || options.signal?.aborted);
       const settle = () => runOptions.settled?.add(providerId);
+      const pushAttempt = (record: AttemptRecord) =>
+        attempts.push(runOptions.refinement ? markRefinement(record) : record);
 
       if (!this.#circuit.allow(providerId)) {
         settle();
-        attempts.push({
+        pushAttempt({
           provider: providerId,
           status: "skipped",
           latencyMs: 0,
@@ -428,8 +446,8 @@ export class SearchRouter {
         );
         const latencyMs = Math.round(performance.now() - t0);
         settle();
-        this.#circuit.recordSuccess(providerId);
-        attempts.push({
+        if (!runOptions.skipCircuit) this.#circuit.recordSuccess(providerId);
+        pushAttempt({
           provider: providerId,
           ...(credentialId ? { credentialId } : {}),
           status: normalized.length > 0 ? "success" : "empty",
@@ -458,7 +476,7 @@ export class SearchRouter {
           // already flipped open -> half_open, and it stays half_open (a free
           // probe slot) because we record nothing here.
           const busy = error instanceof BusyError;
-          attempts.push({
+          pushAttempt({
             provider: providerId,
             status: busy ? "skipped" : "timeout",
             latencyMs,
@@ -475,8 +493,8 @@ export class SearchRouter {
           failure?.code === "timeout" ||
           (error instanceof Error &&
             (error.name === "TimeoutError" || error.name === "AbortError"));
-        this.#recordRouteFailure(route, failure, isTimeout);
-        attempts.push({
+        if (!runOptions.skipCircuit) this.#recordRouteFailure(route, failure, isTimeout);
+        pushAttempt({
           provider: providerId,
           status: isTimeout ? "timeout" : "failure",
           latencyMs,
@@ -605,13 +623,18 @@ export class SearchRouter {
       }
     }
 
-    if (weightedLists.length === 0 && !allFailed && inlineOps.hasBooleanOrQuotes) {
-      const relaxed = relaxBooleanQuery(input.query);
-      if (relaxed && relaxed !== input.query && candidates[0]) {
-        const relaxedInput = { ...input, query: relaxed };
-        await runRoute(candidates[0], { overrideInput: relaxedInput });
-      }
-    }
+    if (!allFailed)
+      await refineSearch({
+        input,
+        signal,
+        enabled: this.#autoRefine,
+        relax: inlineOps.hasBooleanOrQuotes,
+        routes: candidates,
+        attempts,
+        hits: () => weightedLists.flatMap((list) => list.items),
+        run: runRoute
+      });
+    allFailed = isAllFailed();
 
     if (allFailed) {
       throw new RouterError("all_providers_failed", "All eligible search providers failed", 503, {
@@ -646,7 +669,13 @@ export class SearchRouter {
         ...(effectiveIncludeCount === 1 ? {} : { maxPerDomain: 2 })
       }
     );
-    const ordered = useQuality ? rerank(input.query, results) : results;
+    const classified = results.map((result) => ({
+      ...result,
+      sourceKind: classifySource(input.query, result)
+    }));
+    const ordered = useQuality
+      ? rerank(input.query, classified, { sourceQuality: true })
+      : classified;
     const finalResults = ordered.slice(0, input.maxResults);
     const latencyMs = Math.round(performance.now() - startedAt);
     const status: SearchResponse["status"] =

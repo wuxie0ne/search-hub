@@ -206,6 +206,20 @@ function reset() {
         </div>
         <div>
           <label class="mb-1 block text-[11.5px] font-medium" style="color: var(--ink-secondary)">
+            查找相关段落
+          </label>
+          <input
+            v-model="form.query"
+            maxlength="300"
+            class="field field-sm"
+            placeholder="如 rate limiting、迁移指南"
+          />
+          <div class="mt-0.5 text-[10.5px]" style="color: var(--muted)">
+            填写问题可提取相关段落。若同时填写查找词，将优先返回字面匹配。
+          </div>
+        </div>
+        <div>
+          <label class="mb-1 block text-[11.5px] font-medium" style="color: var(--ink-secondary)">
             提取内容
           </label>
           <select v-model="extractChoice" class="field field-sm">
@@ -232,7 +246,7 @@ function reset() {
           />
         </div>
         <div class="flex items-end text-[10.5px]" style="color: var(--muted)">
-          文档发现会列出本站索引中的链接。要读正文，请关闭文档发现并粘贴目标链接。
+          文档发现会列出本站索引中的链接。要读正文，请关闭文档发现并粘贴目标链接。主题聚焦与关键词定位可同时使用。
         </div>
       </div>
 
