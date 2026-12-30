@@ -403,7 +403,7 @@ export function createMcpServer(
     {
       title: "Fetch public URL content",
       description:
-        "Read a public HTML, Markdown, or text page. headingsOnly=true returns an outline; then pass a heading offset to read that section. Follow nextOffset to paginate. Use discover=true with discoveryQuery to find documentation links, section for a heading, extract for tables/codeBlocks/links, query for ranked passages in matches, find for literal matches, startLine/endLine for source and pages for PDF ranges.",
+        "For X posts use includeImages=true to inspect photos alongside the text. Read a public HTML, Markdown, or text page. headingsOnly=true returns an outline; then pass a heading offset to read that section. Follow nextOffset to paginate. Use discover=true with discoveryQuery to find documentation links, section for a heading, extract for tables/codeBlocks/links, query for ranked passages in matches, find for literal matches, startLine/endLine for source and pages for PDF ranges.",
       inputSchema: FetchRequestSchema.shape,
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
     },
@@ -421,7 +421,18 @@ export function createMcpServer(
           params.headingsOnly,
           params
         );
-        return jsonResult(out);
+        if (!out.images) return jsonResult(out);
+        const { images, ...page } = out;
+        const result = jsonResult({
+          ...page,
+          images: images.map((image) =>
+            "data" in image ? { url: image.url, mimeType: image.mimeType } : image
+          )
+        });
+        for (const image of images)
+          if ("data" in image)
+            result.content.push({ type: "image", mimeType: image.mimeType, data: image.data });
+        return result;
       } catch (error) {
         return errorResult(formatFetchError(error, params.url));
       }

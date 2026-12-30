@@ -3,6 +3,7 @@ import { validatePublicUrl } from "./public-url.js";
 export { requestPublicHttp, type HttpResult } from "./public-http.js";
 export { isBlockedIpAddress, validatePublicUrl } from "./public-url.js";
 import type { PageLoaderResult, PageValidators } from "../app/page-cache.js";
+import { fetchXPost } from "./x-post.js";
 import { fetchGithubRepository } from "./github-repository.js";
 import { Readability } from "@mozilla/readability";
 import { load } from "cheerio";
@@ -289,6 +290,7 @@ export async function fetchPublicText(
   };
 
   const discussion =
+    (await fetchXPost(source, { signal, timeoutMs: options.timeoutMs }, requestPublicHttp)) ??
     (await fetchGithubDiscussion(source, { ...options, signal }, requestPublicHttp)) ??
     (await fetchGithubRepository(
       source,

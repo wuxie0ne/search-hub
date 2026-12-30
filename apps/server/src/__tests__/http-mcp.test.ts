@@ -14,6 +14,7 @@ import { openDatabase, credentials, providers } from "../db/index.js";
 import { createApp } from "../http/app.js";
 import { createLogger } from "../logger.js";
 import { createMcpServer } from "../mcp/server.js";
+import * as publicHttp from "../security/public-http.js";
 import { tavilyMetadata } from "../providers/adapters/tavily.js";
 
 describe("HTTP API integration", () => {
@@ -51,6 +52,59 @@ describe("HTTP API integration", () => {
 
   afterAll(() => {
     container.sqlite.close();
+  });
+
+  it("delivers X photos as MCP image blocks without caching or serializing bytes in text", async () => {
+    const url = "https://x.com/test/status/123";
+    const photo = "https://pbs.twimg.com/media/example.jpg";
+    const data = Buffer.from("ffd8ff010203", "hex");
+    const request = vi
+      .spyOn(publicHttp, "requestPublicHttp")
+      .mockImplementation(async ({ url }) => {
+        if (url.startsWith("https://api.fxtwitter.com/"))
+          return {
+            url,
+            status: 200,
+            headers: {},
+            body: Buffer.from(
+              JSON.stringify({
+                tweet: {
+                  id: "123",
+                  author: { screen_name: "test" },
+                  text: "See diagram",
+                  media: { photos: [{ type: "photo", url: photo }] }
+                }
+              })
+            )
+          };
+        return { url, status: 200, headers: { "content-type": "image/jpeg" }, body: data };
+      });
+    const server = createMcpServer(container.searchService);
+    const client = new Client({ name: "photo-test", version: "1" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    try {
+      await Promise.all([server.connect(b), client.connect(a)]);
+      const first = await client.callTool({ name: "fetch_url", arguments: { url } });
+      expect(first.structuredContent).toMatchObject({ imageUrls: [photo + "?name=orig"] });
+      expect(request).toHaveBeenCalledTimes(1);
+      const result = await client.callTool({
+        name: "fetch_url",
+        arguments: { url, includeImages: true }
+      });
+      expect(result.structuredContent).toMatchObject({
+        cacheHit: true,
+        images: [{ mimeType: "image/jpeg" }]
+      });
+      expect(result.content).toEqual([
+        { type: "text", text: expect.not.stringContaining(data.toString("base64")) },
+        { type: "image", mimeType: "image/jpeg", data: data.toString("base64") }
+      ]);
+      expect(await container.searchService.fetch(url, 1000)).not.toHaveProperty("images");
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      request.mockRestore();
+      await Promise.all([client.close(), server.close()]);
+    }
   });
 
   it("handles admin login, provider/credential/token CRUD, and public auth enforcement", async () => {

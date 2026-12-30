@@ -72,6 +72,10 @@ export const FetchRequestSchema = z
     query: z.string().trim().min(1).max(300).optional(),
     section: z.string().trim().min(1).max(300).optional(),
     extract: z.enum(["tables", "codeBlocks", "links"]).optional(),
+    includeImages: z
+      .boolean()
+      .optional()
+      .describe("Attach up to four photos for X status URLs. Use for visual context."),
     discover: z.boolean().optional(),
     discoveryQuery: z.string().trim().min(1).max(300).optional(),
     refresh: z.boolean().optional(),
@@ -187,7 +191,11 @@ export interface FetchQualityNote {
   readonly retryAfterSec?: number;
 }
 
+export type PostImage =
+  { url: string; mimeType: string; data: string } | { url: string; error: "image_unavailable" };
 export interface FetchedPage {
+  readonly mirror?: string;
+  readonly imageUrls?: readonly string[];
   readonly url: string;
   readonly title?: string;
   readonly publishedAt?: string;
@@ -207,6 +215,7 @@ export interface FetchHeading {
 }
 
 export interface FetchResponse extends FetchedPage {
+  readonly images?: readonly PostImage[];
   readonly offset: number;
   readonly totalLength: number;
   readonly truncated: boolean;

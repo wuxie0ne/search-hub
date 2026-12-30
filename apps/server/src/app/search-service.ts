@@ -36,6 +36,7 @@ import {
 import { FetchError } from "../security/fetch-diagnostics.js";
 import { BusyError, WorkLimit } from "./limit.js";
 import { discover } from "../security/discovery.js";
+import { downloadPhotos } from "../security/x-post.js";
 import { fetchPublicText, requestPublicHttp } from "../security/ssrf.js";
 
 export interface SearchAccess {
@@ -331,6 +332,7 @@ export class SearchService {
           .digest("hex")
       : `fetch:v5:${options.pages ?? "default"}:${createHash("sha256").update(url).digest("hex")}`;
     let cached: FetchedPage;
+    let images: FetchResponse["images"];
     let cacheHit = false;
     try {
       ({ value: cached, cacheHit } = await loadPage(
@@ -358,6 +360,13 @@ export class SearchService {
         signal,
         options.refresh
       ));
+      const urls = cached.imageUrls;
+      if (options.includeImages && urls?.length) {
+        const photoSignal = signal ?? new AbortController().signal;
+        images = await this.#readLimit.run(photoSignal, () =>
+          downloadPhotos(urls, this.#config.PROVIDER_TIMEOUT_MS, photoSignal, requestPublicHttp)
+        );
+      }
     } catch (cause) {
       const error =
         cause instanceof BusyError
@@ -405,7 +414,13 @@ export class SearchService {
       latencyMs: Math.round(performance.now() - startedAt)
     });
 
-    return selectText(cached, cacheHit, { ...options, offset, maxCharacters, headingsOnly });
+    const selected = selectText(cached, cacheHit, {
+      ...options,
+      offset,
+      maxCharacters,
+      headingsOnly
+    });
+    return images ? { ...selected, images } : selected;
   }
 
   async capabilities(allowedProviders?: readonly string[]) {

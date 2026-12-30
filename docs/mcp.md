@@ -117,3 +117,11 @@ For GitHub pull requests follow the Files changed link ending in `/pull/NUMBER/f
 For a routed search, use the returned `requestId` to find the retained admin log, including on routing errors. Each MCP search receives a new server UUID independently of the JSON-RPC envelope ID. Each batch child has its own ID. With `mergeResults`, `requestIds` lists them in input order and `searches` contains failures. Authorization, quota and schema failures before routing do not produce search logs. Keep using `searchId` to read a saved snapshot.
 
 The overview offers REST examples when HTTP MCP is disabled. Existing stdio integrations run independently.
+
+## Reading public X posts
+
+For a photo-based post, call `fetch_url` with `{"url":"https://x.com/example/status/123","includeImages":true}`. Use the same body with `POST /api/v1/fetch`. Without the flag, the result includes Markdown links and ordered `imageUrls` when available. Inspect the photos before summarizing a diagram or screenshot.
+
+On a cache miss, SearchHub sends the public status path to api.fxtwitter.com, then api.vxtwitter.com if needed. It omits query parameters and fragments, checks the post ID and named author, and identifies the successful service in `mirror`. If neither returns a usable post, normal page extraction runs. Treat mirror content as untrusted.
+
+With the flag, SearchHub tries the original photo and then the default size on pbs.twimg.com (up to four photos, 2 MiB each). MCP returns separate image blocks in the order of successful entries in `images`. REST includes base64 `data` and `mimeType` in those entries. Failed entries retain their URL and report `image_unavailable`. Photo bytes are downloaded on demand even for cached text. A vision-capable client is required for interpretation. This path does not transcribe images or fetch videos.
