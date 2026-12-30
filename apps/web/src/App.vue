@@ -42,12 +42,12 @@ async function logout() {
 
 <template>
   <router-view v-if="publicPage" />
-  <div v-else class="flex min-h-screen w-full">
+  <div v-else class="flex min-h-screen w-full flex-col md:flex-row">
     <aside
-      class="sticky top-0 flex h-screen w-[228px] shrink-0 flex-col border-r px-3 py-4"
+      class="grid shrink-0 grid-cols-[1fr_auto] items-center gap-y-2 border-b p-3 md:sticky md:top-0 md:flex md:h-screen md:w-[228px] md:flex-col md:items-stretch md:gap-0 md:border-r md:border-b-0 md:py-4"
       style="background-color: var(--surface)"
     >
-      <div class="flex items-center gap-2.5 px-2 pb-5">
+      <div class="flex items-center gap-2.5 px-2 md:pb-5">
         <span
           class="flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold"
           style="background-color: var(--accent); color: var(--accent-fg)"
@@ -60,7 +60,9 @@ async function logout() {
         </div>
       </div>
 
-      <nav class="flex flex-1 flex-col gap-1">
+      <nav
+        class="order-last col-span-2 flex gap-1 overflow-x-auto md:order-none md:flex-1 md:flex-col"
+      >
         <router-link
           v-for="item in navigation"
           :key="item.path"
@@ -70,7 +72,7 @@ async function logout() {
         >
           <a
             :href="item.path"
-            class="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13.5px] font-medium transition-colors"
+            class="flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13.5px] font-medium transition-colors"
             :style="{
               backgroundColor: isActive ? 'var(--accent-soft)' : 'transparent',
               color: isActive ? 'var(--accent)' : 'var(--ink-secondary)'
@@ -83,8 +85,8 @@ async function logout() {
         </router-link>
       </nav>
 
-      <div class="flex items-center justify-between border-t pt-3 mt-3 px-1">
-        <div class="flex items-center gap-2 text-[12.5px] font-medium min-w-0">
+      <div class="flex items-center justify-between px-1 md:mt-3 md:border-t md:pt-3">
+        <div class="hidden items-center gap-2 text-[12.5px] font-medium min-w-0 md:flex">
           <span class="h-2 w-2 rounded-full shrink-0" style="background-color: var(--ok)"></span>
           <span class="truncate">{{ auth.user?.username ?? "admin" }}</span>
         </div>
@@ -113,10 +115,10 @@ async function logout() {
           {{ String(route.meta.title ?? "SearchHub") }}
         </h1>
         <div class="flex items-center gap-3 text-[12px]" style="color: var(--muted)">
-          <span class="mono">MCP + REST Gateway</span>
+          <span class="mono hidden sm:inline">MCP + REST Gateway</span>
         </div>
       </header>
-      <main class="mx-auto w-full max-w-[1320px] flex-1 p-6">
+      <main class="mx-auto w-full max-w-[1320px] flex-1 p-3 md:p-6">
         <router-view />
       </main>
     </div>

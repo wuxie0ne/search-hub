@@ -154,6 +154,7 @@ describe("SearchRouter upstream concurrency limit", () => {
     expect(calls).toBe(1);
     expect(a.attempts).toHaveLength(1);
     expect(b.attempts).toEqual([]);
+    expect(b.dedupHit).toBe(true);
     expect(b.results).toEqual(a.results);
     expect(b.cacheHit).toBe(false);
     expect(a.cacheHit).toBe(false);

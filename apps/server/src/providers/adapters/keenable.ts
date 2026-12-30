@@ -62,6 +62,7 @@ export class KeenableAdapter implements ProviderAdapter {
           max_results: Math.min(input.maxResults, this.metadata.maxResults)
         },
         timeoutMs: context.timeoutMs,
+        ...(context.proxy ? { proxy: context.proxy } : {}),
         signal: context.signal
       },
       this.#fetcher

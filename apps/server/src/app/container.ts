@@ -11,6 +11,10 @@ import {
   type AppDatabase
 } from "../db/index.js";
 import { KeyPoolService } from "../keypool/service.js";
+import { PublicStateStore } from "../proxy/state.js";
+import { PUBLIC_INTERVAL_MS } from "../proxy/feed.js";
+import { readSubscription } from "../proxy/settings.js";
+import { ProxyPool } from "../proxy/pool.js";
 import { ProviderRegistry } from "../providers/registry.js";
 import { TtlCache } from "../router/cache.js";
 import { CircuitBreaker } from "../router/circuit.js";
@@ -25,6 +29,7 @@ export interface AppContainer {
   readonly sqlite: Database.Database;
   readonly db: AppDatabase;
   readonly secretBox: SecretBox;
+  readonly proxyPool: ProxyPool;
   readonly registry: ProviderRegistry;
   readonly keyPool: KeyPoolService;
   readonly circuit: CircuitBreaker;
@@ -112,7 +117,22 @@ export async function createContainer(config: AppConfig, logger: Logger): Promis
   const fetchCache = new TtlCache({ maxEntries: 500, maxBytes: 24 * 1024 * 1024 });
   const rateLimiter = new RateLimiter(db);
 
-  const routes = await buildRoutesFromDb(db, registry, keyPool);
+  const subscription = config.SEARCHHUB_PROXY_FEED
+    ? {
+        feed: config.SEARCHHUB_PROXY_FEED,
+        intervalSeconds: config.SEARCHHUB_PROXY_REFRESH_SECONDS ?? PUBLIC_INTERVAL_MS / 1000
+      }
+    : config.SEARCHHUB_PROXY_PUBLIC === false
+      ? { feed: undefined, intervalSeconds: PUBLIC_INTERVAL_MS / 1000 }
+      : readSubscription(db, secretBox);
+  const proxyPool = new ProxyPool(
+    subscription.feed,
+    subscription.intervalSeconds * 1000,
+    undefined,
+    undefined,
+    new PublicStateStore(db)
+  );
+  const routes = await buildRoutesFromDb(db, registry, keyPool, proxyPool);
   const storedRouting =
     (await db.query.settings.findFirst({ where: eq(settings.key, "routing") }))?.valueJson ?? {};
   const router = new SearchRouter(routes, {
@@ -124,6 +144,7 @@ export async function createContainer(config: AppConfig, logger: Logger): Promis
   });
 
   const searchService = new SearchService({
+    proxyPool,
     router,
     db,
     fetchCache,
@@ -135,7 +156,7 @@ export async function createContainer(config: AppConfig, logger: Logger): Promis
   });
 
   const reloadProviders = async () => {
-    router.updateRoutes(await buildRoutesFromDb(db, registry, keyPool));
+    router.updateRoutes(await buildRoutesFromDb(db, registry, keyPool, proxyPool));
   };
 
   const applySettings = async () => {
@@ -144,6 +165,7 @@ export async function createContainer(config: AppConfig, logger: Logger): Promis
       const v = row.valueJson;
       router.updatePolicy({
         qualityRouting: v.qualityRouting === true,
+        earlyFallback: v.earlyFallback === true,
         autoRefine: v.autoRefine !== false,
         ...(typeof v.autoMaxProviders === "number" ? { autoMaxProviders: v.autoMaxProviders } : {}),
         ...(typeof v.parallelMaxProviders === "number"
@@ -155,6 +177,7 @@ export async function createContainer(config: AppConfig, logger: Logger): Promis
   };
 
   await applySettings();
+  proxyPool.start();
 
   return {
     config,
@@ -162,6 +185,7 @@ export async function createContainer(config: AppConfig, logger: Logger): Promis
     sqlite,
     db,
     secretBox,
+    proxyPool,
     registry,
     keyPool,
     circuit,

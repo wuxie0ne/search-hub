@@ -24,6 +24,7 @@ describe("HTTP API integration", () => {
   beforeAll(async () => {
     const config: AppConfig = {
       APP_ENV: "test",
+      SEARCHHUB_PROXY_PUBLIC: false,
       HTTP_HOST: "127.0.0.1",
       HTTP_PORT: 0,
       PUBLIC_ORIGIN: "http://localhost:8080",
@@ -64,6 +65,28 @@ describe("HTTP API integration", () => {
     expect(loginRes.status).toBe(200);
     const cookie = loginRes.headers.get("set-cookie")?.split(";")[0]!;
     expect(cookie).toContain("searchhub_session=");
+
+    const historyPath = "/api/admin/v1/providers/history";
+    expect((await app.request(historyPath)).status).toBe(401);
+    const auth = { headers: { Cookie: cookie } };
+    expect((await app.request(historyPath + "?window=all", auth)).status).toBe(400);
+    const poolPath = "/api/admin/v1/proxy-pool";
+    expect((await app.request(poolPath)).status).toBe(401);
+    expect((await app.request(poolPath + "?provider=tavily", auth)).status).toBe(400);
+    expect(await (await app.request(poolPath, auth)).json()).toMatchObject({
+      enabled: false,
+      nodes: []
+    });
+    expect((await app.request(poolPath + "/refresh", { ...auth, method: "POST" })).status).toBe(
+      409
+    );
+    const history = await app.request(historyPath, auth);
+    expect(history.headers.get("cache-control")).toBe("no-store");
+    expect(await history.json()).toMatchObject({
+      window: "24h",
+      retentionDays: 7,
+      providers: expect.arrayContaining([expect.objectContaining({ provider: "exa", attempts: 0 })])
+    });
 
     // List 13 curated providers
     const provRes = await app.request("/api/admin/v1/providers", { headers: { Cookie: cookie } });
@@ -490,7 +513,13 @@ describe("HTTP API integration", () => {
         },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
       });
-      expect(badSessionRes.status).toBe(400);
+      expect(badSessionRes.status).toBe(404);
+      const missing = await fetch(mcpUrl, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token1}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
+      });
+      expect(missing.status).toBe(400);
 
       const crossTokenRes = await fetch(mcpUrl, {
         method: "POST",
@@ -503,6 +532,20 @@ describe("HTTP API integration", () => {
         body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })
       });
       expect(crossTokenRes.status).toBe(403);
+      await transport.terminateSession();
+      const stale = await fetch(mcpUrl, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${token1}`, "Mcp-Session-Id": sessionId! }
+      });
+      expect(stale.status).toBe(404);
+      await mcpClient.close();
+      transport = new StreamableHTTPClientTransport(mcpUrl, {
+        requestInit: { headers: { Authorization: `Bearer ${token1}` } }
+      });
+      mcpClient = new Client({ name: "reconnected", version: "1.0.0" });
+      await mcpClient.connect(transport);
+      expect(transport.sessionId).not.toBe(sessionId);
+      expect((await mcpClient.listTools()).tools.length).toBeGreaterThan(0);
 
       expect(unexpectedErrors).toEqual([]);
     } finally {

@@ -60,6 +60,7 @@ export class AnySearchAdapter implements ProviderAdapter {
           ...(input.language ? { language: input.language } : {})
         },
         timeoutMs: context.timeoutMs,
+        ...(context.proxy ? { proxy: context.proxy } : {}),
         signal: context.signal
       },
       this.#fetcher

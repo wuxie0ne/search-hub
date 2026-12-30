@@ -11,6 +11,8 @@ interface QualityCount {
 
 interface QualitySummary {
   generatedAt: string;
+  cache: { entries: number; expired: number; evictions: number; misses: number } | null;
+  coalesced: number;
   capacity: number;
   sampled: number;
   searches: {
@@ -146,6 +148,15 @@ onMounted(() => {
         <div class="cap-chip">重复 {{ searches.repeated }}</div>
         <div class="cap-chip">相似 {{ searches.similar }}</div>
         <div class="cap-chip">p95 {{ formatMs(searches.p95LatencyMs) }}</div>
+      </div>
+
+      <div v-if="summary" class="text-xs" style="color: var(--muted)">
+        当前进程 · 并发合并 {{ summary.coalesced }} 次 ·
+        <template v-if="summary.cache"
+          >缓存 {{ summary.cache.entries }} 项 · 未命中 {{ summary.cache.misses }} 次 · 过期
+          {{ summary.cache.expired }} 项 · 淘汰 {{ summary.cache.evictions }} 项</template
+        >
+        <template v-else>搜索缓存未启用</template>
       </div>
 
       <div v-if="reads" class="flex flex-col gap-1.5 text-[11.5px]">

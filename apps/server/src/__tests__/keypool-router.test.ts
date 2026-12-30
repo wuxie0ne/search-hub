@@ -13,6 +13,7 @@ import { keenableMetadata } from "../providers/adapters/keenable.js";
 import { parallelMetadata } from "../providers/adapters/parallel.js";
 import { tavilyMetadata } from "../providers/adapters/tavily.js";
 import { serperMetadata } from "../providers/adapters/serper.js";
+import { ProxyPool } from "../proxy/pool.js";
 import { ProviderRegistry } from "../providers/registry.js";
 import { TtlCache } from "../router/cache.js";
 import { CircuitBreaker } from "../router/circuit.js";
@@ -1048,11 +1049,13 @@ describe("SearchRouter & CircuitBreaker", () => {
         status: "active"
       });
 
+      const proxied: boolean[] = [];
       const seenCalls: Array<{ hasCredential: boolean; freshness?: string | undefined }> = [];
       const registry = new ProviderRegistry([
         {
           metadata: exaMetadata,
           async search(input, context) {
+            proxied.push(Boolean(context.proxy));
             seenCalls.push({
               hasCredential: Boolean(context.credential),
               freshness: input.freshness
@@ -1081,7 +1084,9 @@ describe("SearchRouter & CircuitBreaker", () => {
         }
       ]);
 
-      const routes = await buildRoutesFromDb(db, registry, keyPool);
+      const pool = new ProxyPool("https://feed.example.org", 60_000, async () => "8.8.8.8:3128");
+      await pool.refresh();
+      const routes = await buildRoutesFromDb(db, registry, keyPool, pool);
       const router = new SearchRouter(routes, { circuit: new CircuitBreaker() });
 
       // 1st search: tries key -> 402 exhausted -> marks credential exhausted -> falls back to anonymous without freshness
@@ -1107,6 +1112,8 @@ describe("SearchRouter & CircuitBreaker", () => {
       expect(res2.providersUsed).toEqual(["exa"]);
       expect(res2.ignoredFilters).toEqual(["freshness"]);
       expect(seenCalls[2]).toEqual({ hasCredential: false, freshness: undefined });
+      expect(proxied).toEqual([false, true, true]);
+      expect(pool.snapshot("exa").nodes[0]?.success).toBe(2);
     } finally {
       sqlite.close();
     }

@@ -94,7 +94,9 @@ Pi client configuration has changed across versions. The template uses the commo
 - `401`: recreate or enable the token; verify no shell newline is included.
 - `403 missing_scope`: add the required scope.
 - `403 provider allowlist`: choose an allowed provider or update the token.
-- `400 Missing or unknown MCP session`: send initialize first and reuse the returned `Mcp-Session-Id` header.
+- `400 Missing Mcp-Session-Id` means a non-initialization request arrived without the session header. Initialize first and preserve the returned header through any reverse proxy.
+- `404 Unknown or expired Mcp-Session-Id` means the session is no longer available. Discard the ID, initialize without it, then use the new ID. Sessions expire after 30 idle minutes and are lost on restart. A session owned by another token still returns 403.
+- `anonymous_cooldown` in `get_provider_status` means the default anonymous path is temporarily paused after an upstream limit or backoff signal. Use an available provider or wait. The gateway keeps proxy diagnostics and cross-token history in the admin console.
 - `unsupported_filters`: choose an adapter that declares support; SearchHub intentionally does not drop requested filters.
 - No results: check provider enablement, circuit state, key availability, and error codes before repeating a query.
 
@@ -109,3 +111,9 @@ For a long document, call `fetch_url` with `{"url":"https://nodejs.org/api/dns.h
 The `sourceKind` hint distinguishes official, repository, community, aggregator and other sources. Check the actual URL and version before citing. Auto searches may spend up to two additional requests on missing developer evidence. Verbose output marks rewritten queries with `refinement: true`. Set `autoRefine: false` to disable those rewrites. The opt-in `qualityRouting` probe can still try another provider with the original query. Both features and empty-result operator relaxation share a two-call, 1.8-second budget after initial routing.
 
 For GitHub pull requests follow the Files changed link ending in `/pull/NUMBER/files` for a bounded change list with added and removed line counts. Use `/compare/BASE...HEAD` to review changes across tags. Issue comments prioritize maintainers within the retrieved sample. Use `startLine` and `endLine` on blob URLs for source context. For documentation discovery include the exact version in `discoveryQuery` to distinguish nearby releases.
+
+### Search diagnostics
+
+For a routed search, use the returned `requestId` to find the retained admin log, including on routing errors. Each MCP search receives a new server UUID independently of the JSON-RPC envelope ID. Each batch child has its own ID. With `mergeResults`, `requestIds` lists them in input order and `searches` contains failures. Authorization, quota and schema failures before routing do not produce search logs. Keep using `searchId` to read a saved snapshot.
+
+The overview offers REST examples when HTTP MCP is disabled. Existing stdio integrations run independently.

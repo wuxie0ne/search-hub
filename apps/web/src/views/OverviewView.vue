@@ -4,11 +4,13 @@ import { useRouter } from "vue-router";
 import { request } from "@/api";
 import { copyText } from "@/clipboard";
 import AppIcon from "@/components/AppIcon.vue";
+import ProviderState from "@/components/providers/ProviderState.vue";
 import StatusBadge from "@/components/StatusBadge.vue";
 import { toast } from "@/composables/useFeedback";
 
 interface OverviewData {
   publicOrigin: string;
+  mcpEnabled: boolean;
   mcpPath?: string;
   mcpEndpoint: string;
   enabledProviders: number;
@@ -17,6 +19,8 @@ interface OverviewData {
   totalCredentials: number;
   stats24h: {
     totalRequests: number;
+    slowRequests: number;
+    dedupHits: number;
     successRate: number;
     emptyRate: number;
     partialRate: number;
@@ -35,6 +39,7 @@ interface ProviderSummary {
   credentialMode: "required" | "optional";
   enabled: boolean;
   circuitState: string;
+  anonymousPausedUntil: number | null;
   activeCredentialCount: number;
   credentialCount: number;
 }
@@ -112,6 +117,7 @@ async function load() {
       request<{ providers: ProviderSummary[] }>("/api/admin/v1/providers")
     ]);
     overview.value = ov;
+    if (!ov.mcpEnabled) activeTab.value = "curl";
     providers.value = pr.providers;
   } catch (error) {
     toast.error(error instanceof Error ? error.message : "加载概览失败");
@@ -189,12 +195,13 @@ onMounted(load);
       <div class="flex flex-wrap items-baseline justify-between gap-2">
         <span class="text-[12px] font-medium" style="color: var(--muted)">24h 路由质量</span>
         <span class="text-[11.5px]" style="color: var(--muted)">
-          渠道尝试和失败后成功率仅统计未命中缓存的请求
+          ≥5 秒 {{ overview.stats24h.slowRequests }} 次 · 并发合并
+          {{ overview.stats24h.dedupHits }} 次 · 调用与恢复率按缓存未命中请求统计
         </span>
       </div>
       <div class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
         <div class="flex flex-col gap-0.5">
-          <span class="text-[11.5px]" style="color: var(--muted)">平均渠道尝试次数</span>
+          <span class="text-[11.5px]" style="color: var(--muted)">平均渠道调用次数</span>
           <span class="num text-[15px] font-semibold">
             {{ formatAttempts(overview.stats24h.avgUpstreamAttempts) }}
             <span class="text-[11.5px] font-normal" style="color: var(--muted)">次/请求</span>
@@ -231,10 +238,13 @@ onMounted(load);
           <div>
             <h2 class="m-0 text-[15px] font-semibold">快速接入 Agent</h2>
             <p class="mt-1 mb-0 text-[12.5px]" style="color: var(--muted)">
-              MCP 地址：<span class="mono">{{ resolvedMcpEndpoint }}</span>
+              <template v-if="overview?.mcpEnabled"
+                >MCP 地址：<span class="mono">{{ resolvedMcpEndpoint }}</span></template
+              >
+              <template v-else-if="overview">HTTP MCP 未启用，请使用 REST 接口。</template>
             </p>
           </div>
-          <button type="button" class="btn btn-sm" @click="copySnippet">
+          <button type="button" class="btn btn-sm" :disabled="!overview" @click="copySnippet">
             <AppIcon name="copy" :size="14" />
             复制配置
           </button>
@@ -246,6 +256,7 @@ onMounted(load);
         >
           <button
             v-for="tab in tabs"
+            v-show="overview?.mcpEnabled || tab.id === 'curl'"
             :key="tab.id"
             type="button"
             class="rounded-md px-3 py-1.5 text-[12.5px] font-medium transition-colors cursor-pointer border-0"
@@ -271,9 +282,18 @@ onMounted(load);
               实时开关、熔断器与凭据状态
             </p>
           </div>
-          <button type="button" class="btn btn-ghost btn-sm" @click="router.push('/providers')">
-            配置渠道 →
-          </button>
+          <div class="flex flex-wrap justify-end gap-1">
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              @click="router.push('/providers?tab=history')"
+            >
+              历史状态
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" @click="router.push('/providers')">
+              配置渠道 →
+            </button>
+          </div>
         </div>
 
         <div class="divide-y">
@@ -289,23 +309,14 @@ onMounted(load);
               </div>
               <div class="num text-[12px]" style="color: var(--muted)">
                 <template v-if="p.credentialMode === 'optional' && p.credentialCount === 0">
-                  匿名直连可用
+                  支持匿名搜索
                 </template>
                 <template v-else>
                   Key: {{ p.activeCredentialCount }}/{{ p.credentialCount }}
                 </template>
               </div>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <StatusBadge
-                :tone="p.circuitState === 'closed' ? 'ok' : 'danger'"
-                :label="p.circuitState === 'closed' ? '正常' : '熔断'"
-              />
-              <StatusBadge
-                :tone="p.enabled ? 'ok' : 'muted'"
-                :label="p.enabled ? '启用' : '停用'"
-              />
-            </div>
+            <ProviderState :provider="p" />
           </div>
         </div>
       </div>

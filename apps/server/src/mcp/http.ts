@@ -78,7 +78,7 @@ export class McpHttpManager {
       return;
     }
 
-    if (req.method === "POST" && isInitializeRequest(parsedBody)) {
+    if (!sessionId && req.method === "POST" && isInitializeRequest(parsedBody)) {
       if (this.#sessions.size >= MAX_SESSIONS) {
         res.statusCode = 503;
         res.setHeader("Content-Type", "application/json");
@@ -121,11 +121,15 @@ export class McpHttpManager {
       return;
     }
 
-    res.statusCode = 400;
+    // A stale ID signals the client to reinitialize without that ID.
+    res.statusCode = sessionId ? 404 : 400;
     res.setHeader("Content-Type", "application/json");
     res.end(
       JSON.stringify({
-        error: { code: "invalid_mcp_session", message: "Missing or unknown Mcp-Session-Id" }
+        error: {
+          code: "invalid_mcp_session",
+          message: sessionId ? "Unknown or expired Mcp-Session-Id" : "Missing Mcp-Session-Id"
+        }
       })
     );
   }

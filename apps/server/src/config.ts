@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { validFeedUrl } from "./proxy/feed.js";
 import { z } from "zod";
 
 const workspaceRoot = fileURLToPath(new URL("../../../", import.meta.url));
@@ -27,6 +28,13 @@ const ConfigSchema = z.object({
   ADMIN_USERNAME: z.string().min(1).max(128).optional(),
   ADMIN_PASSWORD: z.string().min(12).max(256).optional(),
   MCP_TOOL_PROFILE: z.enum(["minimal", "standard", "full"]).optional(),
+  SEARCHHUB_PROXY_PUBLIC: boolEnv.optional(),
+  SEARCHHUB_PROXY_FEED: z
+    .string()
+    .trim()
+    .refine(validFeedUrl, "Expected a public HTTPS proxy subscription")
+    .optional(),
+  SEARCHHUB_PROXY_REFRESH_SECONDS: z.coerce.number().int().min(60).max(86400).optional(),
   SEARCH_CONCURRENCY: z.coerce.number().int().min(1).max(32).optional(),
   FETCH_CONCURRENCY: z.coerce.number().int().min(1).max(16).optional(),
   MCP_ENABLED: boolEnv.default(true),

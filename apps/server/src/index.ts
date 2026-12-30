@@ -29,6 +29,7 @@ async function main() {
 
   const shutdown = async () => {
     stopRetention();
+    container.proxyPool.stop();
     await mcpManager.closeAll();
     await Promise.race([
       new Promise<void>((resolve) => server.close(() => resolve())),

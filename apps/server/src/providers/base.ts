@@ -5,9 +5,12 @@ import {
   type ProviderResultItem,
   type SearchRequest
 } from "../core/types.js";
-import { requestPublicHttp, validatePublicUrl } from "../security/ssrf.js";
+import type { ProxyEndpoint } from "../proxy/feed.js";
+import { requestPublicHttp } from "../security/public-http.js";
+import { validatePublicUrl } from "../security/public-url.js";
 
 export interface ProviderContext {
+  readonly proxy?: ProxyEndpoint;
   readonly credential?: string;
   readonly endpoint?: string;
   readonly timeoutMs: number;
@@ -26,6 +29,7 @@ export interface ProviderAdapter {
 }
 
 export type JsonFetcher = (input: {
+  proxy?: ProxyEndpoint;
   url: string;
   method: "GET" | "POST";
   headers: Record<string, string>;
@@ -172,6 +176,7 @@ export function resolveEndpoint(custom: string | undefined, fallback: string): s
 
 export async function requestJson(
   options: {
+    proxy?: ProxyEndpoint;
     url: string;
     method: "GET" | "POST";
     headers: Record<string, string>;
@@ -184,6 +189,7 @@ export async function requestJson(
   let res: Awaited<ReturnType<JsonFetcher>>;
   try {
     res = await fetcher({
+      ...(options.proxy ? { proxy: options.proxy } : {}),
       url: options.url,
       method: options.method,
       headers: options.headers,

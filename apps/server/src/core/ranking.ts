@@ -14,7 +14,7 @@ export interface RankingOptions {
   readonly now?: number;
 }
 
-const FRESHNESS_WINDOWS_MS: Record<Freshness, number> = {
+export const FRESHNESS_WINDOWS_MS: Record<Freshness, number> = {
   day: 2 * 86_400_000,
   week: 9 * 86_400_000,
   month: 33 * 86_400_000,

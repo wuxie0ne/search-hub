@@ -1,3 +1,4 @@
+import { runAutoBatch } from "./auto-batch.js";
 import { classifySource } from "../core/source-quality.js";
 import { rerank, needsMoreEvidence } from "../core/relevance.js";
 import { createHash } from "node:crypto";
@@ -11,6 +12,7 @@ import {
 import { reciprocalRankFusion, type WeightedResultList } from "../core/ranking.js";
 import { markRefinement } from "../core/refine.js";
 import { refineSearch } from "./refinement.js";
+import { AnonymousCooldownError } from "../proxy/pool.js";
 import { BusyError, WorkLimit } from "../app/limit.js";
 import {
   ProviderError,
@@ -30,9 +32,10 @@ export interface ProviderRoute {
   readonly priority: number;
   readonly weight: number;
   readonly timeoutMs: number;
+  readonly tracksCalls?: boolean;
   execute(
     input: SearchRequest,
-    options: { requestId: string; signal: AbortSignal }
+    options: { requestId: string; signal: AbortSignal; onCall?: () => void }
   ): Promise<{
     output: ProviderSearchOutput;
     credentialId?: string;
@@ -46,6 +49,7 @@ export interface RouterOptions {
   readonly autoMaxProviders?: number;
   readonly parallelMaxProviders?: number;
   readonly searchTimeoutMs?: number;
+  readonly earlyFallback?: boolean;
   readonly autoSoftTimeoutMs?: number;
   readonly qualityRouting?: boolean;
   /**
@@ -63,6 +67,7 @@ export interface RouterOptions {
 }
 
 export interface RouterResult {
+  readonly dedupHit?: boolean;
   readonly results: readonly SearchResult[];
   readonly providersUsed: readonly string[];
   readonly deduplicatedCount: number;
@@ -83,8 +88,7 @@ export interface RouteRunOptions {
   readonly overrideInput?: SearchRequest;
   /** Extra abort gate for hedged (soft-timeout) execution. */
   readonly hedgeSignal?: AbortSignal;
-  /** Tracks hedged routes that already produced a terminal outcome. */
-  readonly settled?: Set<string>;
+  readonly phase?: AttemptRecord["phase"];
   /** Mark recorded attempts as smart-search refinement calls. */
   readonly refinement?: boolean;
   /** Compensation calls must never move the circuit breaker. */
@@ -96,6 +100,7 @@ interface CachedRouterEntry extends RouterResult {
 }
 
 export interface RouterErrorDetails {
+  readonly dedupHit?: boolean;
   readonly attempts?: readonly AttemptRecord[];
   readonly skippedByFilters?: readonly { provider: string; missing: readonly string[] }[];
   readonly hint?: string;
@@ -227,6 +232,7 @@ export class SearchRouter {
   #searchTimeoutMs: number;
   readonly #autoSoftTimeoutMs: number;
   #qualityRouting: boolean;
+  #earlyFallback: boolean;
   #autoRefine: boolean;
   readonly #limit: WorkLimit;
   /** Coalescing-only cache: TTL 0, entries are never stored, only in-flight loads. */
@@ -235,6 +241,7 @@ export class SearchRouter {
 
   constructor(routes: readonly ProviderRoute[], options: RouterOptions) {
     this.#qualityRouting = options.qualityRouting ?? false;
+    this.#earlyFallback = options.earlyFallback ?? false;
     this.#autoRefine = options.autoRefine ?? true;
     this.#routes = routes;
     this.#circuit = options.circuit;
@@ -251,6 +258,10 @@ export class SearchRouter {
     return { active: this.#limit.active, queued: this.#limit.queued };
   }
 
+  cacheDiagnostics() {
+    return { cache: this.#cache?.stats() ?? null, coalesced: this.#flights.stats().coalesced };
+  }
+
   updateRoutes(routes: readonly ProviderRoute[]): void {
     this.#routes = routes;
     this.#generation++;
@@ -258,12 +269,14 @@ export class SearchRouter {
   }
 
   updatePolicy(policy: {
+    earlyFallback?: boolean;
     qualityRouting?: boolean;
     autoRefine?: boolean;
     autoMaxProviders?: number;
     parallelMaxProviders?: number;
     searchTimeoutMs?: number;
   }): void {
+    if (policy.earlyFallback !== undefined) this.#earlyFallback = policy.earlyFallback;
     if (policy.qualityRouting !== undefined) this.#qualityRouting = policy.qualityRouting;
     if (policy.autoRefine !== undefined) this.#autoRefine = policy.autoRefine;
     if (policy.autoMaxProviders !== undefined) this.#autoMaxProviders = policy.autoMaxProviders;
@@ -296,7 +309,12 @@ export class SearchRouter {
       );
       return leader
         ? value
-        : { ...value, attempts: [], latencyMs: Math.round(performance.now() - startedAt) };
+        : {
+            ...value,
+            dedupHit: true,
+            attempts: [],
+            latencyMs: Math.round(performance.now() - startedAt)
+          };
     } catch (error) {
       if (options.signal?.aborted)
         return {
@@ -308,6 +326,13 @@ export class SearchRouter {
           latencyMs: Math.round(performance.now() - startedAt),
           status: "empty"
         };
+      if (!leader && error instanceof RouterError) {
+        throw new RouterError(error.code, error.message, error.status, {
+          ...error.details,
+          attempts: [],
+          dedupHit: true
+        });
+      }
       throw error;
     }
   }
@@ -353,6 +378,7 @@ export class SearchRouter {
       ? AbortSignal.any([options.signal, timeoutSignal])
       : timeoutSignal;
 
+    let expanded = false;
     let qualityRoute: ProviderRoute | undefined;
     const attempts: AttemptRecord[] = [];
     const weightedLists: WeightedResultList[] = [];
@@ -391,12 +417,34 @@ export class SearchRouter {
       const providerId = route.metadata.id;
       const hedgeSignal = runOptions.hedgeSignal;
       const isCancelled = () => Boolean(hedgeSignal?.aborted || options.signal?.aborted);
-      const settle = () => runOptions.settled?.add(providerId);
-      const pushAttempt = (record: AttemptRecord) =>
-        attempts.push(runOptions.refinement ? markRefinement(record) : record);
+      const t0 = performance.now();
+      const startMs = Math.round(t0 - startedAt);
+      const phase = runOptions.phase ?? "primary";
+      let calls = 0;
+      const pushAttempt = (record: AttemptRecord) => {
+        const timed = { ...record, phase, startMs, calls };
+        attempts.push(runOptions.refinement ? markRefinement(timed) : timed);
+      };
+      const cancelled = () =>
+        pushAttempt({
+          provider: providerId,
+          status: "skipped",
+          latencyMs: Math.round(performance.now() - t0),
+          resultCount: 0,
+          errorCode: "timeout",
+          cancelReason: signal.aborted
+            ? "aborted"
+            : runOptions.overrideInput
+              ? "followUpDeadline"
+              : "enoughResults",
+          errorMessage: signal.aborted
+            ? "Search aborted"
+            : runOptions.overrideInput
+              ? "Follow-up budget expired"
+              : "Aborted by hedged soft-timeout"
+        });
 
       if (!this.#circuit.allow(providerId)) {
-        settle();
         pushAttempt({
           provider: providerId,
           status: "skipped",
@@ -409,10 +457,11 @@ export class SearchRouter {
       }
 
       const overrideInput = runOptions.overrideInput ?? input;
-      const t0 = performance.now();
+      hedgeSignal?.addEventListener("abort", cancelled, { once: true });
       let execStarted = false;
+      const routeDeadline = AbortSignal.timeout(route.timeoutMs);
       try {
-        const execSignals = [signal, AbortSignal.timeout(route.timeoutMs)];
+        const execSignals = [signal, routeDeadline];
         if (hedgeSignal) execSignals.push(hedgeSignal);
         const execSignal = AbortSignal.any(execSignals);
         const routeOps =
@@ -426,13 +475,16 @@ export class SearchRouter {
           ignoredFilters: routeIgnored
         } = await this.#limit.run(execSignal, () => {
           execStarted = true;
+          if (!route.tracksCalls) calls++;
           return route.execute(routeInput, {
             requestId: options.requestId,
+            onCall: () => {
+              calls++;
+            },
             signal: execSignal
           });
         });
         if (isCancelled()) {
-          settle();
           return [];
         }
         const normalized = filterByDomains(
@@ -446,7 +498,6 @@ export class SearchRouter {
           [...overrideInput.excludeDomains, ...routeOps.excludeDomains]
         );
         const latencyMs = Math.round(performance.now() - t0);
-        settle();
         if (!runOptions.skipCircuit) this.#circuit.recordSuccess(providerId);
         pushAttempt({
           provider: providerId,
@@ -466,7 +517,6 @@ export class SearchRouter {
         }
         return normalized;
       } catch (error) {
-        settle();
         if (isCancelled()) {
           return [];
         }
@@ -489,8 +539,21 @@ export class SearchRouter {
           });
           return [];
         }
+        if (error instanceof AnonymousCooldownError) {
+          pushAttempt({
+            provider: providerId,
+            status: "skipped",
+            latencyMs,
+            resultCount: 0,
+            errorCode: "rate_limited",
+            errorMessage: error.message
+          });
+          return [];
+        }
         const failure = error instanceof ProviderError ? error.failure : undefined;
         const isTimeout =
+          routeDeadline.aborted ||
+          timeoutSignal.aborted ||
           failure?.code === "timeout" ||
           (error instanceof Error &&
             (error.name === "TimeoutError" || error.name === "AbortError"));
@@ -504,6 +567,8 @@ export class SearchRouter {
           errorMessage: failure?.message ?? (error instanceof Error ? error.message : "Failed")
         });
         return [];
+      } finally {
+        hedgeSignal?.removeEventListener("abort", cancelled);
       }
     };
 
@@ -513,70 +578,46 @@ export class SearchRouter {
       if (countCollected() < input.minResults && candidates.length > this.#parallelMaxProviders) {
         for (const route of candidates.slice(this.#parallelMaxProviders)) {
           if (options.signal?.aborted || timeoutSignal.aborted) break;
-          const list = await runRoute(route);
+          const list = await runRoute(route, { phase: "fallback" });
           if (list.length > 0 && countCollected() >= input.minResults) break;
         }
       }
     } else if (input.strategy === "auto" && candidates.length > 1) {
-      const batch = candidates.slice(0, this.#autoMaxProviders);
-      const hedgeController = new AbortController();
-      const settled = new Set<string>();
-
       const weakEvidence = () =>
         useQuality &&
         needsMoreEvidence(
           input.query,
           weightedLists.flatMap((list) => list.items)
         );
-      const allDone = Promise.allSettled(
-        batch.map((route) => runRoute(route, { hedgeSignal: hedgeController.signal, settled }))
-      );
-      // Always clear the soft-timeout timer, otherwise it outlives the request and
-      // keeps the event loop (and test process) alive.
-      let softTimerHandle: ReturnType<typeof setTimeout> | undefined;
-      let race: "done" | "soft_timeout";
-      try {
-        const softTimer = new Promise<"soft_timeout">((resolve) => {
-          softTimerHandle = setTimeout(() => resolve("soft_timeout"), this.#autoSoftTimeoutMs);
-        });
-        race = await Promise.race([allDone.then(() => "done" as const), softTimer]);
-      } finally {
-        if (softTimerHandle !== undefined) clearTimeout(softTimerHandle);
-      }
-      if (race === "soft_timeout" && countCollected() >= input.minResults && !weakEvidence()) {
-        hedgeController.abort();
-        for (const route of batch) {
-          if (!settled.has(route.metadata.id)) {
-            settled.add(route.metadata.id);
-            attempts.push({
-              provider: route.metadata.id,
-              status: "skipped",
-              latencyMs: Math.round(performance.now() - startedAt),
-              resultCount: 0,
-              errorCode: "timeout",
-              errorMessage: "Aborted by hedged soft-timeout"
-            });
-          }
-        }
-      } else {
-        await allDone;
-      }
+      const limit = this.#autoMaxProviders;
+      expanded = await runAutoBatch({
+        routes: candidates,
+        limit,
+        softMs: this.#autoSoftTimeoutMs,
+        signal,
+        canExpand: () =>
+          this.#earlyFallback &&
+          countCollected() === 0 &&
+          this.#limit.active < this.#limit.maxActive,
+        satisfied: () => countCollected() >= input.minResults && !weakEvidence(),
+        run: runRoute
+      });
 
       // Once the numeric minimum is met, spend at most one additional route on weak evidence.
-      for (const route of candidates.slice(this.#autoMaxProviders)) {
+      for (const route of candidates.slice(limit + Number(expanded))) {
         if (signal.aborted) break;
         const extra = countCollected() >= input.minResults;
         if (extra) {
           if (weakEvidence()) qualityRoute = route;
           break;
         }
-        await runRoute(route);
+        await runRoute(route, { phase: "fallback" });
       }
     } else {
       const limit = input.strategy === "single" ? 1 : candidates.length;
       for (const route of candidates.slice(0, limit)) {
         if (signal.aborted) break;
-        const list = await runRoute(route);
+        const list = await runRoute(route, { phase: attempts.length ? "fallback" : "primary" });
         if ((strictFreshness ? countCollected() : list.length) >= input.minResults) break;
       }
     }
@@ -598,11 +639,11 @@ export class SearchRouter {
       const batchSize =
         input.strategy === "parallel" ? this.#parallelMaxProviders : this.#autoMaxProviders;
       const primaryFallback = fallbackWithoutFreshness.slice(0, batchSize);
-      await Promise.all(primaryFallback.map((route) => runRoute(route)));
+      await Promise.all(primaryFallback.map((route) => runRoute(route, { phase: "relaxed" })));
       if (countCollected() < input.minResults && fallbackWithoutFreshness.length > batchSize) {
         for (const route of fallbackWithoutFreshness.slice(batchSize)) {
           if (options.signal?.aborted || timeoutSignal.aborted) break;
-          const list = await runRoute(route);
+          const list = await runRoute(route, { phase: "relaxed" });
           if (list.length > 0) {
             if (countCollected() >= input.minResults) break;
           }
@@ -631,6 +672,7 @@ export class SearchRouter {
         input,
         signal,
         enabled: this.#autoRefine,
+        spent: Number(expanded),
         ...(qualityRoute ? { qualityRoute } : {}),
         relax: inlineOps.hasBooleanOrQuotes,
         routes: candidates,

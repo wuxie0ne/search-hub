@@ -13,6 +13,9 @@ flowchart LR
   Router --> Runtime[Provider Runtime]
   Runtime --> KeyPool
   Runtime --> Adapter
+  Runtime -->|Default anonymous endpoint| ProxyPool[Anonymous Proxy Pool]
+  ProxyPool --> Adapter
+  ProxyPool --> DB
   KeyPool --> State[(Process-local Key Pool state)]
   KeyPool --> DB
   Router --> Normalize[Normalizer / RRF]
@@ -23,6 +26,7 @@ flowchart LR
 - `provider-contract` defines request, response, capability, and error shapes.
 - `providers` owns protocol adapters and the catalog. Adapters never acquire credentials or coordinate fallback.
 - `keypool` owns credential selection, credential state effects, leases, and rate/concurrency reservation.
+- `proxy` collects public lists, checks each candidate over HTTPS, persists per-provider observations in SQLite and selects a verified endpoint for eligible anonymous requests. See [public admission and retention](operations.md#public-admission-and-retention).
 - `runtime` owns process-local rate limits, TTL caches, and provider circuits.
 - `router` owns capability matching, strategy selection, provider timeouts, circuit policy, fallback thresholds, and cache semantics.
 - `normalizer` and `ranking` accept unified provider output and never inspect vendor response payloads.
@@ -36,7 +40,7 @@ flowchart LR
 3. The router filters installed adapters by enabled state, capability, explicit filters, requested/allowed providers, and circuit state.
 4. Cache lookup uses query, strategy, provider set, intent, language, region, freshness, domain filters, result limits, minimum results, and credential access mode.
 5. The selected route acquires a credential from the Key Pool. The process-local coordinator enforces RPM, concurrency, local quotas, and TTL leases.
-6. Only the protocol adapter executes upstream HTTP. Credentials are decrypted immediately before use and never returned.
+6. The adapter makes the provider request. A keyed request uses a short-lived decrypted credential and bypasses the proxy pool. A default anonymous route can use a verified public relay. Page reads remain direct.
 7. Every provider response is normalized, invalid URLs are removed, and parallel batches are deduplicated and merged with RRF (`k=60`).
 8. Durable request and attempt records are written, including internal credential IDs but never secrets.
 
@@ -56,4 +60,4 @@ SQLite is the durable source for configuration and history. It runs in WAL mode 
 
 RPM counters, concurrency leases, weighted cursors, circuits, and TTL caches are intentionally process-local. This keeps deployment to one container and is sufficient for the current single-instance use case. A process restart clears those transient values; persistent credential status and historical totals remain in SQLite. MCP HTTP sessions are also process-local.
 
-Run exactly one SearchHub application process against a database file. Do not place SQLite on NFS or another network filesystem. Multi-instance horizontal scaling would require a separate coordination layer, but that is outside the current architecture.
+Use one long-running application instance per database. A short SQLite lease prevents duplicate public proxy checks if an HTTP process and a local stdio client overlap. Other process-local controls stay independent. Do not place SQLite on NFS or another network filesystem. Multi-instance horizontal scaling would require a separate coordination layer, but that is outside the current architecture.

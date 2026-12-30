@@ -7,6 +7,7 @@ import { createLogger } from "../logger.js";
 
 const config: AppConfig = {
   APP_ENV: "test",
+  SEARCHHUB_PROXY_PUBLIC: false,
   HTTP_HOST: "127.0.0.1",
   HTTP_PORT: 0,
   PUBLIC_ORIGIN: "http://localhost:8080",
@@ -76,6 +77,8 @@ describe("admin overview 24h stats", () => {
   it("returns zeroed operational stats before any traffic", async () => {
     const { stats24h } = await getOverview();
     expect(stats24h).toEqual({
+      slowRequests: 0,
+      dedupHits: 0,
       totalRequests: 0,
       successRate: 1,
       emptyRate: 0,
@@ -170,6 +173,8 @@ describe("admin overview 24h stats", () => {
 
     const { stats24h } = await getOverview();
     expect(stats24h).toEqual({
+      slowRequests: 0,
+      dedupHits: 0,
       totalRequests: 5,
       // success + partial divided by all requests, matching the existing contract
       successRate: 0.6,
@@ -185,5 +190,56 @@ describe("admin overview 24h stats", () => {
       // cache misses only: 1 + 2 + 1 + 1 actual attempts / 4 (skipped excluded)
       avgUpstreamAttempts: 1.25
     });
+  });
+  it("finds distinct server IDs beyond 300 newer logs without query text", async () => {
+    const headers = {
+      cookie,
+      "x-request-id": "same-client-id",
+      "content-type": "application/json"
+    };
+    container.router.updateRoutes([]);
+    const ids = new Set<string>();
+    for (let i = 0; i < 2; i++) {
+      const res = await app.request("/api/admin/v1/search/playground", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ query: "no routes" })
+      });
+      expect(res.status).toBe(400);
+      expect(res.headers.get("x-request-id")).toBe("same-client-id");
+      const id = res.headers.get("x-searchhub-request-id")!;
+      expect(container.searchService.trace.list()[0]?.requestId).toBe(id);
+      ids.add(id);
+    }
+    expect(ids.size).toBe(2);
+    await container.db.update(searchLogs).set({ query: null });
+    const base = {
+      strategy: "auto",
+      intent: "general",
+      providersUsed: [],
+      status: "success" as const,
+      createdAt: new Date(Date.now() + 1000)
+    };
+    await container.db
+      .insert(searchLogs)
+      .values(Array.from({ length: 301 }, (_, i) => ({ ...base, requestId: "bulk-" + i })));
+    const get = async (params: string) => {
+      const response = await app.request("/api/admin/v1/logs?" + params, { headers });
+      expect(response.status).toBe(200);
+      return (await response.json()) as {
+        logs: { requestId: string; query: string | null }[];
+        hasMore: boolean;
+      };
+    };
+    for (const id of ids) {
+      const page = await get("requestId=" + id + "&status=error");
+      expect(page.logs).toHaveLength(1);
+      expect(page.logs[0]).toMatchObject({ requestId: id, query: null });
+    }
+    const first = await get("q=bulk-&limit=200");
+    const second = await get("q=bulk-&limit=200&offset=200");
+    expect(first.hasMore).toBe(true);
+    expect(second.hasMore).toBe(false);
+    expect(new Set([...first.logs, ...second.logs].map((l) => l.requestId)).size).toBe(301);
   });
 });

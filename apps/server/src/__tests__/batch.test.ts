@@ -337,6 +337,10 @@ describe("batch search REST and MCP defaults", () => {
       expect(data.results[0]!.matchedQueries).toEqual(["q1", "q2"]);
       expect(data.searches).toHaveLength(1);
       expect(data.searches[0]).toMatchObject({ query: "bad", errorCode: "all_providers_failed" });
+      expect(data).toMatchObject({
+        requestIds: ["req-q1", expect.any(String), "req-q2"],
+        searches: [{ requestId: expect.any(String) }]
+      });
       expect(data.budget.merged).toBe(true);
     });
   });
@@ -409,4 +413,19 @@ describe("batch search REST and MCP defaults", () => {
     });
     expect(mergedJson.budget.droppedResults).toBe(1);
   });
+});
+
+it("keeps failed searches distinct across MCP sessions with matching RPC sequences", async () => {
+  const service = fakeSearchService({});
+  const ids = new Set<string>();
+  for (let i = 0; i < 2; i++) {
+    await withMcpClient(service, async (client) => {
+      const res = await client.callTool({ name: "search_web", arguments: { query: "bad" } });
+      expect(res.isError).toBe(true);
+      const id = (res.structuredContent as { requestId?: string } | undefined)?.requestId;
+      expect(id).toMatch(/^[a-f0-9-]{36}$/);
+      ids.add(String(id));
+    });
+  }
+  expect(ids.size).toBe(2);
 });

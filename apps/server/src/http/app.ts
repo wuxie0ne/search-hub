@@ -9,6 +9,7 @@ import type { AppContainer } from "../app/container.js";
 import { McpHttpManager } from "../mcp/http.js";
 import { createAdminAuthRoutes } from "./admin-auth.js";
 import { createAdminLogsAndSettingsRoutes } from "./admin-logs.js";
+import { createAdminProxyRoutes } from "./admin-proxies.js";
 import { createAdminProviderRoutes } from "./admin-providers.js";
 import { createAdminTokenRoutes } from "./admin-tokens.js";
 import {
@@ -37,9 +38,10 @@ export function createApp(container: AppContainer) {
   );
 
   app.use("*", async (c, next) => {
-    const requestId = c.req.header("x-request-id") || randomUUID();
+    const requestId = randomUUID();
     c.set("requestId", requestId);
-    c.header("X-Request-Id", requestId);
+    c.header("X-Request-Id", c.req.header("x-request-id") || requestId);
+    c.header("X-SearchHub-Request-Id", requestId);
     await next();
   });
 
@@ -47,6 +49,7 @@ export function createApp(container: AppContainer) {
     "/api/*",
     cors({
       origin: (origin) => (container.config.trustedOrigins.includes(origin) ? origin : ""),
+      exposeHeaders: ["X-SearchHub-Request-Id"],
       credentials: true
     })
   );
@@ -64,6 +67,7 @@ export function createApp(container: AppContainer) {
 
   app.route("/api/v1", createPublicRoutes(container));
   app.route("/api/admin/v1", createAdminAuthRoutes(container));
+  app.route("/api/admin/v1/proxy-pool", createAdminProxyRoutes(container));
   app.route("/api/admin/v1", createAdminProviderRoutes(container));
   app.route("/api/admin/v1", createAdminTokenRoutes(container));
   app.route("/api/admin/v1", createAdminLogsAndSettingsRoutes(container));

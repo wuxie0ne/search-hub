@@ -211,7 +211,12 @@ it("bounds a slow quality probe even when the upstream ignores cancellation", as
     release();
     await vi.advanceTimersByTimeAsync(0);
     expect(result.providersUsed).toEqual(["tavily"]);
-    expect(result.attempts).toHaveLength(1);
+    expect(result.attempts).toHaveLength(2);
+    expect(result.attempts[1]).toMatchObject({
+      phase: "quality",
+      calls: 1,
+      cancelReason: "followUpDeadline"
+    });
     expect(router.concurrency).toEqual({ active: 0, queued: 0 });
   } finally {
     vi.useRealTimers();

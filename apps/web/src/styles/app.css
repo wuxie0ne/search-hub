@@ -269,3 +269,47 @@
 .data-table tbody tr:hover td {
   background: var(--surface-hover);
 }
+
+@media (width < 768px) {
+  .provider-stats thead,
+  .provider-stats .unsampled td:last-child {
+    display: none;
+  }
+
+  .provider-stats tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+    padding: 14px 20px;
+    border-top: 1px solid var(--border);
+  }
+
+  .provider-stats tbody tr td {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 0;
+    border: 0;
+  }
+
+  .provider-stats td::before {
+    content: attr(data-label);
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .provider-stats tbody tr td:first-child {
+    grid-column: span 2;
+    font-weight: 600;
+    font-size: 14px;
+  }
+
+  .provider-stats td:first-child::before,
+  .provider-stats td[colspan]::before {
+    display: none;
+  }
+
+  .provider-stats tbody .unsampled td[colspan] {
+    justify-content: center;
+  }
+}

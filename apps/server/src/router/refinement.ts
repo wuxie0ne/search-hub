@@ -12,6 +12,7 @@ interface RefinementContext {
   input: SearchRequest;
   signal: AbortSignal;
   enabled: boolean;
+  spent?: number;
   qualityRoute?: ProviderRoute;
   relax: boolean;
   routes: readonly ProviderRoute[];
@@ -25,6 +26,7 @@ export async function refineSearch({
   input,
   signal,
   enabled,
+  spent = 0,
   qualityRoute,
   relax,
   routes,
@@ -34,7 +36,7 @@ export async function refineSearch({
 }: RefinementContext) {
   if (signal.aborted || !routes.length) return;
   const deadline = performance.now() + REFINEMENT_DEADLINE_MS;
-  let count = 0;
+  let count = spent;
   async function attempt(query: string, route: ProviderRoute, refinement: boolean) {
     const remaining = deadline - performance.now();
     if (signal.aborted || remaining <= 0 || query.length > 2000 || count >= MAX_REFINEMENT_QUERIES)
@@ -53,6 +55,7 @@ export async function refineSearch({
         run(route, {
           overrideInput: { ...input, query },
           hedgeSignal: controller.signal,
+          phase: refinement ? "refinement" : query === input.query ? "quality" : "relaxed",
           refinement,
           skipCircuit: refinement
         }).then(() => true)

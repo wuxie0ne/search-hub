@@ -65,6 +65,7 @@ export class ParallelAdapter implements ProviderAdapter {
     const apiKey = context.credential?.trim();
     if (!apiKey) {
       const { structured, text } = await callRemoteMcpTool({
+        ...(context.proxy ? { proxy: context.proxy } : {}),
         endpoint: context.endpoint ?? "https://mcp.parallel.ai/mcp",
         toolName: "web_search",
         args: { objective: input.query, search_queries: [input.query] },

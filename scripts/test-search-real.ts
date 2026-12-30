@@ -137,6 +137,7 @@ async function main() {
       );
     }
   } finally {
+    container.proxyPool.stop();
     container.sqlite.close();
   }
 }

@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import ProviderState from "@/components/providers/ProviderState.vue";
 import { request } from "@/api";
+import ChannelHistory from "@/components/providers/ChannelHistory.vue";
+import ProxyPool from "@/components/providers/ProxyPool.vue";
 import AppIcon from "@/components/AppIcon.vue";
 import StatusBadge from "@/components/StatusBadge.vue";
 import UiDrawer from "@/components/ui/UiDrawer.vue";
@@ -22,6 +26,7 @@ interface ProviderItem {
   baseUrl: string | null;
   timeoutMs: number;
   circuitState: string;
+  anonymousPausedUntil: number | null;
   credentialCount: number;
   activeCredentialCount: number;
 }
@@ -50,6 +55,18 @@ interface CredentialItem {
 }
 
 const providers = ref<ProviderItem[]>([]);
+const tabs = ["渠道配置", "历史状态", "IP 代理池"];
+const route = useRoute();
+const router = useRouter();
+const tab = computed(() =>
+  route.query.tab === "history" ? 1 : route.query.tab === "proxies" ? 2 : 0
+);
+function selectTab(index: number) {
+  void router.replace({
+    query: { ...route.query, tab: index === 1 ? "history" : index === 2 ? "proxies" : undefined }
+  });
+  if (index === 0) void loadProviders();
+}
 const loading = ref(false);
 
 const settingsOpen = ref(false);
@@ -258,7 +275,25 @@ onMounted(loadProviders);
 </script>
 
 <template>
-  <div class="panel flex flex-col gap-4 p-5">
+  <nav class="mb-4 flex flex-wrap gap-1 border-b" aria-label="渠道管理">
+    <button
+      v-for="(name, i) in tabs"
+      :key="name"
+      type="button"
+      class="cursor-pointer border-b-2 px-2.5 sm:px-4 py-2.5 text-[13px] font-medium"
+      :aria-current="tab === i ? 'page' : undefined"
+      :style="{
+        borderColor: tab === i ? 'var(--accent)' : 'transparent',
+        color: tab === i ? 'var(--accent-hover)' : 'var(--muted)'
+      }"
+      @click="selectTab(i)"
+    >
+      {{ name }}
+    </button>
+  </nav>
+  <ChannelHistory v-if="tab === 1" :providers="providers" />
+  <ProxyPool v-else-if="tab === 2" :providers="providers" />
+  <div v-else class="panel flex flex-col gap-4 p-5">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h2 class="m-0 text-[15.5px] font-semibold">已集成搜索渠道（{{ providers.length }}）</h2>
@@ -287,10 +322,7 @@ onMounted(loadProviders);
               tone="info"
               label="支持免 Key 匿名"
             />
-            <StatusBadge
-              :tone="p.circuitState === 'closed' ? 'ok' : 'danger'"
-              :label="p.circuitState === 'closed' ? '正常' : '熔断'"
-            />
+            <ProviderState :provider="p" />
             <span class="num text-[12px]" style="color: var(--muted)">
               优先级 {{ p.priority }} · 权重 {{ p.weight }} · 超时 {{ p.timeoutMs }}ms
             </span>
@@ -305,7 +337,7 @@ onMounted(loadProviders);
           <div class="num text-right text-[12.5px] mr-1">
             <template v-if="p.credentialMode === 'optional' && p.credentialCount === 0">
               <div class="font-semibold" style="color: var(--info)">免 Key 匿名</div>
-              <div class="text-[11px]" style="color: var(--muted)">可直接启用</div>
+              <div class="text-[11px]" style="color: var(--muted)">无需凭据</div>
             </template>
             <template v-else>
               <div class="font-semibold">

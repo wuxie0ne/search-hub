@@ -148,6 +148,7 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
             return {
               ok: false as const,
               entry: {
+                requestId: `${c.get("requestId")}-${i + 1}`,
                 query,
                 error: {
                   code: error instanceof RouterError ? error.code : "search_failed",
@@ -192,6 +193,9 @@ export function createPublicRoutes(container: AppContainer): Hono<AppEnv> {
           requestId,
           ...(searchId !== undefined ? { searchId } : {}),
           results: merged,
+          requestIds: searches.map((entry) =>
+            entry.ok ? entry.out.requestId : entry.entry.requestId
+          ),
           searches: searches.flatMap((entry) => (entry.ok ? [] : [entry.entry])),
           budget: budgeted.metadata
         });

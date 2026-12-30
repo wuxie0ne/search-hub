@@ -6,6 +6,7 @@ import { toast } from "@/composables/useFeedback";
 
 const form = ref({
   qualityRouting: false,
+  earlyFallback: false,
   autoRefine: true,
   autoMaxProviders: 2,
   parallelMaxProviders: 3,
@@ -106,6 +107,16 @@ onMounted(load);
               会等待慢渠道，结果达到最低条数后最多再请求一个渠道，可能增加等待时间。</span
             >
           </span>
+        </label>
+        <label class="flex items-start gap-3 text-[13px]">
+          <input type="checkbox" v-model="form.earlyFallback" class="mt-1" />
+          <span
+            >提前启用备用渠道（实验性）
+            <span class="block mt-1 text-[12px]" style="color: var(--muted)"
+              >Auto 搜索在 1.4
+              秒时仍无结果且有空闲并发位时，提前调用一个备用渠道。可能增加用量，并占用一次补搜预算。</span
+            ></span
+          >
         </label>
         <label class="flex items-start gap-3 text-[13px]">
           <input type="checkbox" v-model="form.autoRefine" class="mt-1" />

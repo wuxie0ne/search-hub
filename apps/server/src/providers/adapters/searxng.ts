@@ -80,6 +80,7 @@ export class SearxngAdapter implements ProviderAdapter {
         method: "GET",
         headers,
         timeoutMs: context.timeoutMs,
+        ...(context.proxy ? { proxy: context.proxy } : {}),
         signal: context.signal
       },
       this.#fetcher

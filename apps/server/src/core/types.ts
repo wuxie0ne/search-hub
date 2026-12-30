@@ -148,6 +148,10 @@ export class ProviderError extends Error {
 }
 
 export interface AttemptRecord {
+  readonly phase?: "primary" | "earlyFallback" | "fallback" | "relaxed" | "quality" | "refinement";
+  readonly startMs?: number;
+  readonly calls?: number;
+  readonly cancelReason?: "enoughResults" | "followUpDeadline" | "aborted";
   readonly refinement?: boolean;
   readonly provider: string;
   readonly credentialId?: string;
@@ -159,6 +163,7 @@ export interface AttemptRecord {
 }
 
 export interface SearchResponse {
+  readonly dedupHit?: boolean;
   readonly searchId?: string;
   readonly requestId: string;
   readonly status: "success" | "partial" | "empty";

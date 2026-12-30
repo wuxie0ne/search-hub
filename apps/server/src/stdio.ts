@@ -11,6 +11,9 @@ async function main() {
   const container = await createContainer(config, logger);
   const mcpServer = createMcpServer(container.searchService);
   const transport = new StdioServerTransport();
+  mcpServer.server.onclose = () => container.proxyPool.stop();
+  process.stdin.once("end", () => container.proxyPool.stop());
+  process.once("exit", () => container.proxyPool.stop());
   await mcpServer.connect(transport);
   logger.info("SearchHub MCP stdio transport connected");
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch, onUnmounted } from "vue";
 import { request } from "@/api";
 import QualityStats from "@/components/QualityStats.vue";
 import ReadTrace from "@/components/ReadTrace.vue";
@@ -9,6 +9,10 @@ import UiDrawer from "@/components/ui/UiDrawer.vue";
 import { toast } from "@/composables/useFeedback";
 
 interface AttemptRecord {
+  startMs?: number;
+  calls?: number;
+  phase?: string;
+  cancelReason?: string;
   provider: string;
   status: string;
   latencyMs: number;
@@ -28,6 +32,8 @@ interface LogItem {
   providersUsed: string[];
   resultCount: number;
   cacheHit: boolean;
+  dedupHit: boolean;
+  calls: number;
   latencyMs: number;
   attempts: AttemptRecord[];
   errorCode: string | null;
@@ -40,14 +46,28 @@ const statusFilter = ref("all");
 const keyword = ref("");
 const selected = ref<LogItem | null>(null);
 
-const filtered = computed(() => {
-  const q = keyword.value.trim().toLowerCase();
-  return logs.value.filter((item) => {
-    if (statusFilter.value !== "all" && item.status !== statusFilter.value) return false;
-    if (!q) return true;
-    return (item.query ?? "").toLowerCase().includes(q) || item.requestId.toLowerCase().includes(q);
-  });
-});
+const page = ref(1);
+const pageSize = 50;
+const hasMore = ref(false);
+const exact = ref(false);
+const phases: Record<string, string> = {
+  primary: "首批",
+  earlyFallback: "提前补位",
+  fallback: "备用",
+  refinement: "补搜",
+  relaxed: "放宽条件",
+  quality: "质量补充"
+};
+const reasons: Record<string, string> = {
+  enoughResults: "已达标，取消等待",
+  followUpDeadline: "补搜预算用尽",
+  aborted: "请求已中止"
+};
+const timeline = computed(() =>
+  [...(selected.value?.attempts ?? [])].sort((a, b) => (a.startMs ?? 0) - (b.startMs ?? 0))
+);
+let pending: AbortController | undefined;
+let timer: ReturnType<typeof setTimeout> | undefined;
 
 function statusTone(status: LogItem["status"]) {
   if (status === "success") return "ok" as const;
@@ -55,19 +75,45 @@ function statusTone(status: LogItem["status"]) {
   return "danger" as const;
 }
 
-async function load() {
+async function load(target = 1) {
+  clearTimeout(timer);
+  pending?.abort();
+  const controller = new AbortController();
+  pending = controller;
   loading.value = true;
+  const params = new URLSearchParams({
+    limit: String(pageSize),
+    offset: String((target - 1) * pageSize)
+  });
+  if (keyword.value.trim()) params.set(exact.value ? "requestId" : "q", keyword.value.trim());
+  if (statusFilter.value !== "all") params.set("status", statusFilter.value);
   try {
-    const res = await request<{ logs: LogItem[] }>("/api/admin/v1/logs?limit=150");
+    const res = await request<{ logs: LogItem[]; hasMore: boolean }>(
+      `/api/admin/v1/logs?${params}`,
+      { signal: controller.signal }
+    );
+    if (controller.signal.aborted) return;
     logs.value = res.logs;
+    hasMore.value = res.hasMore;
+    page.value = target;
   } catch (err) {
-    toast.error(err instanceof Error ? err.message : "Failed to load logs");
+    if (!controller.signal.aborted)
+      toast.error(err instanceof Error ? err.message : "加载日志失败");
   } finally {
-    loading.value = false;
+    if (!controller.signal.aborted) loading.value = false;
   }
 }
-
-onMounted(load);
+watch([keyword, statusFilter, exact], () => {
+  pending?.abort();
+  loading.value = true;
+  clearTimeout(timer);
+  timer = setTimeout(() => load(), 250);
+});
+onMounted(() => load());
+onUnmounted(() => {
+  clearTimeout(timer);
+  pending?.abort();
+});
 </script>
 
 <template>
@@ -77,9 +123,14 @@ onMounted(load);
         <input
           v-model="keyword"
           class="field field-sm w-[240px]"
-          placeholder="搜索关键词或 Request ID..."
+          aria-label="搜索日志"
+          :placeholder="exact ? '完整 Request ID' : '搜索关键词或 Request ID...'"
+          @keydown.enter="load()"
         />
-        <select v-model="statusFilter" class="field field-sm w-[150px]">
+        <label class="flex items-center gap-1 text-xs"
+          ><input type="checkbox" v-model="exact" />精确匹配 ID</label
+        >
+        <select aria-label="状态" v-model="statusFilter" class="field field-sm w-[150px]">
           <option value="all">全部状态</option>
           <option value="success">成功 (success)</option>
           <option value="partial">部分 (partial)</option>
@@ -87,7 +138,7 @@ onMounted(load);
           <option value="error">失败 (error)</option>
         </select>
       </div>
-      <button type="button" class="btn btn-sm" :disabled="loading" @click="load">
+      <button type="button" class="btn btn-sm" :disabled="loading" @click="load()">
         <AppIcon name="refresh" :size="14" />
         {{ loading ? "刷新中..." : "刷新" }}
       </button>
@@ -102,7 +153,7 @@ onMounted(load);
         正在加载日志...
       </div>
       <div
-        v-else-if="filtered.length === 0"
+        v-else-if="logs.length === 0"
         class="p-8 text-center text-[13px]"
         style="color: var(--muted)"
       >
@@ -117,13 +168,20 @@ onMounted(load);
             <th>策略</th>
             <th>渠道</th>
             <th>结果</th>
-            <th>上游尝试</th>
+            <th>渠道调用</th>
             <th>来源</th>
             <th>耗时</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in filtered" :key="row.id" class="cursor-pointer" @click="selected = row">
+          <tr
+            v-for="row in logs"
+            :key="row.id"
+            class="cursor-pointer"
+            tabindex="0"
+            @keydown.enter="selected = row"
+            @click="selected = row"
+          >
             <td class="num whitespace-nowrap text-[12.5px]" style="color: var(--muted)">
               {{ new Date(row.createdAt).toLocaleString() }}
             </td>
@@ -138,14 +196,23 @@ onMounted(load);
             </td>
             <td class="text-[12.5px]">{{ row.providersUsed.join(", ") || "-" }}</td>
             <td class="num">{{ row.resultCount }}</td>
-            <td class="num">{{ row.attempts.length }}</td>
+            <td class="num">{{ row.calls }}</td>
             <td class="text-[12.5px]" style="color: var(--muted)">
-              {{ row.cacheHit ? "缓存" : "实时" }}
+              {{ row.dedupHit ? "并发合并" : row.cacheHit ? "缓存" : "实时" }}
             </td>
             <td class="num">{{ row.latencyMs }}ms</td>
           </tr>
         </tbody>
       </table>
+    </div>
+    <div class="flex items-center justify-end gap-3 text-xs">
+      <button class="btn btn-sm" :disabled="loading || page === 1" @click="load(page - 1)">
+        上一页
+      </button>
+      <span aria-live="polite">第 {{ page }} 页</span>
+      <button class="btn btn-sm" :disabled="loading || !hasMore" @click="load(page + 1)">
+        下一页
+      </button>
     </div>
   </div>
 
@@ -168,36 +235,46 @@ onMounted(load);
       </div>
 
       <div class="flex flex-col gap-2">
-        <strong class="text-[13.5px]">渠道尝试链路 (Attempts)</strong>
-        <div class="overflow-x-auto rounded-xl border">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>渠道</th>
-                <th>状态</th>
-                <th>耗时</th>
-                <th>结果</th>
-                <th>报错</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(att, idx) in selected.attempts" :key="att.provider + idx">
-                <td class="font-medium">{{ att.provider }}</td>
-                <td>{{ att.status }}</td>
-                <td class="num">{{ att.latencyMs }}ms</td>
-                <td class="num">{{ att.resultCount }}</td>
-                <td class="text-[12px]" style="color: var(--danger)">
-                  {{ att.errorCode ? `${att.errorCode}: ${att.errorMessage ?? ""}` : "-" }}
-                </td>
-              </tr>
-              <tr v-if="selected.attempts.length === 0">
-                <td colspan="5" class="text-center text-[12.5px]" style="color: var(--muted)">
-                  无上游尝试记录（命中缓存或参数拦截）
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <strong class="text-[13.5px]">执行时间线 · {{ selected.calls }} 次渠道调用</strong>
+        <ol class="m-0 list-none p-0">
+          <li
+            v-for="(att, idx) in timeline"
+            :key="idx"
+            class="flex gap-3 border-b py-3 text-[12.5px]"
+          >
+            <span class="mono w-20 shrink-0 text-right" style="color: var(--muted)">{{
+              att.startMs == null ? "—" : "+" + att.startMs + " ms"
+            }}</span>
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <strong>{{ att.provider }}</strong>
+                <span v-if="att.phase" class="cap-chip">{{ phases[att.phase] }}</span>
+                <span class="ml-auto num">{{ att.latencyMs }} ms</span>
+              </div>
+              <div class="mt-1 break-words" style="color: var(--muted)">
+                {{ att.cancelReason ? reasons[att.cancelReason] : att.status }}
+                <template v-if="att.calls != null"> · {{ att.calls }} 次调用</template>
+                · {{ att.resultCount }} 条结果
+              </div>
+              <div
+                v-if="att.errorCode && !att.cancelReason"
+                class="mt-1 break-words"
+                style="color: var(--danger-ink)"
+              >
+                {{ att.errorCode }} {{ att.errorMessage }}
+              </div>
+            </div>
+          </li>
+        </ol>
+        <p v-if="!timeline.length" class="text-xs" style="color: var(--muted)">
+          {{
+            selected.dedupHit
+              ? "已合并到并发请求"
+              : selected.cacheHit
+                ? "已命中缓存"
+                : "无渠道尝试记录"
+          }}
+        </p>
       </div>
     </div>
   </UiDrawer>

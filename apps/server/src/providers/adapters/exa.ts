@@ -1,5 +1,4 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { callRemoteMcpTool } from "../remote-mcp.js";
 import type { ProviderMetadata, ProviderResultItem, SearchRequest } from "../../core/types.js";
 import { ProviderError } from "../../core/types.js";
 import {
@@ -76,39 +75,15 @@ async function searchKeylessExaMcp(
       affectsCredential: false
     });
   }
-  const endpoint = resolveEndpoint(context.endpoint, EXA_MCP_ENDPOINT);
-  const client = new Client({ name: "searchhub", version: "0.2.0" });
-  const transport = new StreamableHTTPClientTransport(new URL(endpoint));
-  try {
-    await client.connect(transport, { signal: context.signal });
-    const res = await client.callTool(
-      {
-        name: "web_search_exa",
-        arguments: { query: input.query, numResults: Math.min(input.maxResults, 10) }
-      },
-      undefined,
-      { signal: context.signal }
-    );
-    const textParts = asArray((res as { content?: unknown }).content)
-      .map((c) => asRecord(c))
-      .filter((c): c is Record<string, unknown> =>
-        Boolean(c && c.type === "text" && typeof c.text === "string")
-      )
-      .map((c) => c.text as string);
-    const items = parseExaMcpText(textParts.join("\n"));
-    return { items: items.slice(0, input.maxResults), rawCount: items.length };
-  } catch (error) {
-    if (error instanceof ProviderError) throw error;
-    throw new ProviderError({
-      code: "upstream_unavailable",
-      message: error instanceof Error ? error.message : "Exa keyless MCP call failed",
-      retryable: true,
-      affectsCredential: false
-    });
-  } finally {
-    await transport.close().catch(() => undefined);
-    await client.close().catch(() => undefined);
-  }
+  const { text } = await callRemoteMcpTool({
+    endpoint: context.endpoint ?? EXA_MCP_ENDPOINT,
+    ...(context.proxy ? { proxy: context.proxy } : {}),
+    toolName: "web_search_exa",
+    args: { query: input.query, numResults: Math.min(input.maxResults, 10) },
+    signal: context.signal
+  });
+  const items = parseExaMcpText(text);
+  return { items: items.slice(0, input.maxResults), rawCount: items.length };
 }
 
 export class ExaAdapter implements ProviderAdapter {

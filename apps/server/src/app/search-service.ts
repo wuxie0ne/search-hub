@@ -1,3 +1,4 @@
+import type { ProxyPool } from "../proxy/pool.js";
 import { loadPage } from "./page-cache.js";
 import { QualityStats } from "./quality-stats.js";
 import { ReadTrace } from "./read-trace.js";
@@ -42,7 +43,8 @@ export interface SearchAccess {
   readonly allowedProviders?: readonly string[];
 }
 
-export type ProviderUnusableReason = "circuit_open" | "no_active_credentials";
+export type ProviderUnusableReason =
+  "circuit_open" | "no_active_credentials" | "anonymous_cooldown";
 
 export interface ProviderStatusItem {
   readonly id: string;
@@ -106,6 +108,7 @@ export class SearchService {
   readonly trace = new ReadTrace();
   readonly #readLimit: WorkLimit;
   readonly #snapshots = new SearchSnapshots();
+  readonly #proxyPool: Pick<ProxyPool, "pausedUntil"> | undefined;
   readonly #router: SearchRouter;
   readonly #db: AppDatabase;
   readonly #fetchCache: TtlCache;
@@ -116,6 +119,7 @@ export class SearchService {
   readonly #keyPool: Pick<KeyPoolService, "inspectAll"> | undefined;
 
   constructor(deps: {
+    proxyPool?: Pick<ProxyPool, "pausedUntil">;
     router: SearchRouter;
     db: AppDatabase;
     fetchCache: TtlCache;
@@ -126,6 +130,7 @@ export class SearchService {
     keyPool?: Pick<KeyPoolService, "inspectAll">;
   }) {
     this.#readLimit = new WorkLimit(deps.config.FETCH_CONCURRENCY ?? 4);
+    this.#proxyPool = deps.proxyPool;
     this.#router = deps.router;
     this.#db = deps.db;
     this.#fetchCache = deps.fetchCache;
@@ -203,6 +208,7 @@ export class SearchService {
         providersUsed: [...result.providersUsed],
         resultCount: result.results.length,
         cacheHit: result.cacheHit,
+        dedupHit: result.dedupHit ?? false,
         latencyMs: result.latencyMs,
         attemptsJson: [...result.attempts],
         errorCode: null
@@ -211,7 +217,7 @@ export class SearchService {
       const searchId = this.#snapshots.create(result.results, access);
       this.trace.add({
         kind: "search",
-        requestId: randomUUID(),
+        requestId,
         searchId,
         status,
         latencyMs: result.latencyMs,
@@ -228,7 +234,7 @@ export class SearchService {
       const errorCode = error instanceof RouterError ? error.code : "search_failed";
       this.trace.add({
         kind: "search",
-        requestId: randomUUID(),
+        requestId,
         status: "error",
         latencyMs,
         errorCode
@@ -255,6 +261,7 @@ export class SearchService {
         providersUsed: [],
         resultCount: 0,
         cacheHit: false,
+        dedupHit: error instanceof RouterError && error.details?.dedupHit === true,
         latencyMs,
         attemptsJson,
         errorCode
@@ -470,7 +477,9 @@ export class SearchService {
           ? "circuit_open"
           : meta.credentialMode === "required" && available === 0
             ? "no_active_credentials"
-            : null;
+            : anonymous && !row.baseUrl && this.#proxyPool?.pausedUntil(id)
+              ? "anonymous_cooldown"
+              : null;
       result.push({
         id,
         name: meta.name,
@@ -530,7 +539,8 @@ function prepareAnonymousInput(
 export async function buildRoutesFromDb(
   db: AppDatabase,
   registry: ProviderRegistry,
-  keyPool: KeyPoolService
+  keyPool: KeyPoolService,
+  proxyPool?: ProxyPool
 ): Promise<ProviderRoute[]> {
   const rows = await db.select().from(providers);
   return rows.flatMap((row) => {
@@ -538,15 +548,20 @@ export async function buildRoutesFromDb(
     if (!adapter) return [];
     const runAnonymous = async (
       input: SearchRequest,
-      options: { requestId: string; signal: AbortSignal }
+      options: { requestId: string; signal: AbortSignal; onCall?: () => void }
     ) => {
       const prepared = prepareAnonymousInput(input, adapter.metadata);
-      const output = await adapter.search(prepared.input, {
+      const context = {
         ...(row.baseUrl ? { endpoint: row.baseUrl } : {}),
         timeoutMs: row.timeoutMs,
         signal: options.signal,
         requestId: options.requestId
-      });
+      };
+      options.signal.throwIfAborted();
+      if (!proxyPool) options.onCall?.();
+      const output = proxyPool
+        ? await proxyPool.search(adapter, prepared.input, context, options.onCall)
+        : await adapter.search(prepared.input, context);
       return {
         output,
         ...(prepared.ignoredFilters.length > 0 ? { ignoredFilters: prepared.ignoredFilters } : {})
@@ -559,6 +574,7 @@ export async function buildRoutesFromDb(
         priority: row.priority,
         weight: row.weight,
         timeoutMs: row.timeoutMs,
+        tracksCalls: true,
         async execute(input, options) {
           const acquired = await keyPool.acquire(row.code);
           if (!acquired) {
@@ -573,6 +589,8 @@ export async function buildRoutesFromDb(
             });
           }
           try {
+            options.signal.throwIfAborted();
+            options.onCall?.();
             const output = await adapter.search(input, {
               credential: acquired.secret,
               ...(row.baseUrl ? { endpoint: row.baseUrl } : {}),

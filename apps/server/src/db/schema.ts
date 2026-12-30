@@ -134,13 +134,17 @@ export const searchLogs = sqliteTable(
     status: text("status", { enum: ["success", "partial", "empty", "error"] }).notNull(),
     providersUsed: text("providers_used", { mode: "json" }).$type<string[]>().notNull(),
     resultCount: integer("result_count").notNull().default(0),
+    dedupHit: integer("dedup_hit", { mode: "boolean" }).notNull().default(false),
     cacheHit: integer("cache_hit", { mode: "boolean" }).notNull().default(false),
     latencyMs: integer("latency_ms").notNull().default(0),
     attemptsJson: text("attempts_json", { mode: "json" }).$type<unknown[]>().notNull().default([]),
     errorCode: text("error_code"),
     createdAt: ts()
   },
-  (t) => [index("search_logs_created_idx").on(t.createdAt)]
+  (t) => [
+    index("search_logs_created_idx").on(t.createdAt),
+    index("search_logs_request_idx").on(t.requestId)
+  ]
 );
 
 export const quotaWindows = sqliteTable(

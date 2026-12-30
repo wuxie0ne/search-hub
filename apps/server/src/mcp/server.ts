@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
@@ -164,6 +165,7 @@ export function formatMcpSearchResponse(
     providersUsed: res.providersUsed,
     deduplicatedCount: res.deduplicatedCount,
     cacheHit: res.cacheHit,
+    ...(res.dedupHit ? { dedupHit: true } : {}),
     latencyMs: res.latencyMs,
     ...(res.ignoredFilters?.length ? { ignoredFilters: res.ignoredFilters } : {}),
     ...(res.unverifiedFreshnessCount !== undefined
@@ -224,16 +226,12 @@ export function createMcpServer(
       const access = accessFromExtra(authExtra);
       const { verbose, maxSnippetChars, ...searchParams } = params;
       const req = SearchRequestSchema.parse(searchParams);
+      const requestId = randomUUID();
       try {
-        const out = await searchService.search(
-          req,
-          String(authExtra.requestId),
-          authExtra.signal,
-          access
-        );
+        const out = await searchService.search(req, requestId, authExtra.signal, access);
         return jsonResult(formatMcpSearchResponse(out, verbose, maxSnippetChars));
       } catch (error) {
-        return errorResult(formatRouterError(error, req.query));
+        return errorResult({ requestId, ...formatRouterError(error, req.query) });
       }
     }
   );
@@ -284,7 +282,8 @@ export function createMcpServer(
         if (quotaErr) return quotaErr;
         const access = accessFromExtra(authExtra);
         const outcomes = await Promise.all(
-          params.queries.map(async (query, i) => {
+          params.queries.map(async (query) => {
+            const requestId = randomUUID();
             const req = SearchRequestSchema.parse({
               query,
               strategy: params.strategy,
@@ -300,15 +299,13 @@ export function createMcpServer(
               strictFilters: params.strictFilters
             });
             try {
-              const out = await searchService.search(
-                req,
-                `${String(authExtra.requestId)}-${i + 1}`,
-                authExtra.signal,
-                access
-              );
+              const out = await searchService.search(req, requestId, authExtra.signal, access);
               return { ok: true as const, out };
             } catch (error) {
-              return { ok: false as const, error: formatRouterError(error, query) };
+              return {
+                ok: false as const,
+                error: { requestId, ...formatRouterError(error, query) }
+              };
             }
           })
         );
@@ -346,18 +343,21 @@ export function createMcpServer(
             ...(searchId !== undefined ? { searchId } : {}),
             results: merged,
             searches: failures,
+            requestIds: outcomes.map((entry) =>
+              entry.ok ? entry.out.requestId : entry.error.requestId
+            ),
             budget: budgeted.metadata
           });
         }
 
-        const searches = outcomes.flatMap((entry, index) => {
-          if (!entry.ok) return [entry.error];
+        const searches = outcomes.map((entry, index) => {
+          if (!entry.ok) return entry.error;
           const groupIndex = groupIndexByOutcome.get(index)!;
           const budgetedOut: SearchResponse = {
             ...entry.out,
             results: budgeted.groups[groupIndex]!
           };
-          return [formatMcpSearchResponse(budgetedOut, params.verbose)];
+          return formatMcpSearchResponse(budgetedOut, params.verbose);
         });
         return jsonResult({ searches, budget: budgeted.metadata });
       }

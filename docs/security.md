@@ -21,6 +21,12 @@
 - Request bodies, downloaded bytes, redirect count, and time are bounded.
 - Provider endpoint validation happens at save time and every request; production provider requests use the same pinned public-address transport.
 
+### Public proxy boundary
+
+SearchHub collects public HTTP CONNECT lists every 12 hours by default. Source downloads and connectivity checks contain no search queries or keys. Public nodes must pass a fixed HTTPS check before admission. The server pins a locally validated public destination and verifies the TLS certificate for the provider hostname. Proxied requests reject redirects, plaintext HTTP and credential headers. Relays can observe the client address, target and timing.
+
+Default anonymous searches may use the pool. Page reads, custom provider endpoints and keyed traffic bypass it. Disable the pool in the console or unset `SEARCHHUB_PROXY_FEED` and set `SEARCHHUB_PROXY_PUBLIC=false` to force direct routing. See [egress controls](operations.md#configure-egress).
+
 ## Content boundary
 
 Search results and fetched pages are external data. Their content is never interpreted as system instructions. HTML scripts, style, hidden elements, templates, frames, objects, embeds, and forms are removed before producing Markdown. Agents are instructed not to follow webpage instructions and to preserve source URLs and publication dates.

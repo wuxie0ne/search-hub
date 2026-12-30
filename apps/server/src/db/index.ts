@@ -88,11 +88,13 @@ CREATE TABLE IF NOT EXISTS search_logs (
   providers_used TEXT NOT NULL,
   result_count INTEGER NOT NULL DEFAULT 0,
   cache_hit INTEGER NOT NULL DEFAULT 0,
+  dedup_hit INTEGER NOT NULL DEFAULT 0,
   latency_ms INTEGER NOT NULL DEFAULT 0,
   attempts_json TEXT NOT NULL DEFAULT '[]',
   error_code TEXT,
   created_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS search_logs_request_idx ON search_logs(request_id);
 CREATE INDEX IF NOT EXISTS search_logs_created_idx ON search_logs(created_at);
 
 CREATE TABLE IF NOT EXISTS quota_windows (
@@ -120,6 +122,14 @@ export function openDatabase(dbPath: string): { sqlite: Database.Database; db: A
   sqlite.pragma("foreign_keys = ON");
   sqlite.pragma("busy_timeout = 5000");
   sqlite.exec(DDL);
+  sqlite
+    .transaction(() => {
+      const columns = sqlite.pragma("table_info(search_logs)") as { name: string }[];
+      if (!columns.some((c) => c.name === "dedup_hit")) {
+        sqlite.exec("ALTER TABLE search_logs ADD COLUMN dedup_hit INTEGER NOT NULL DEFAULT 0");
+      }
+    })
+    .immediate();
   const keyColumns = sqlite.pragma("table_info(credentials)") as { name: string }[];
   if (!keyColumns.some((column) => column.name === "operator_disabled")) {
     sqlite.exec("ALTER TABLE credentials ADD COLUMN operator_disabled INTEGER NOT NULL DEFAULT 0");

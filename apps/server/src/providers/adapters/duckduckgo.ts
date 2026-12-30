@@ -4,6 +4,7 @@ import { ProviderError } from "../../core/types.js";
 import { requestPublicHttp } from "../../security/ssrf.js";
 import {
   assertSupportedFilters,
+  parseRetryAfter,
   resolveEndpoint,
   type ProviderAdapter,
   type ProviderContext,
@@ -59,13 +60,15 @@ export const duckduckgoMetadata: ProviderMetadata = {
 };
 
 export type HtmlFetcher = (input: {
+  proxy?: NonNullable<ProviderContext["proxy"]>;
   url: string;
   timeoutMs: number;
   signal: AbortSignal;
-}) => Promise<{ status: number; text: string }>;
+}) => Promise<{ status: number; text: string; retryAfterMs?: number }>;
 
 const defaultHtmlFetcher: HtmlFetcher = async (input) => {
   const res = await requestPublicHttp({
+    ...(input.proxy ? { proxy: input.proxy } : {}),
     url: input.url,
     method: "GET",
     headers: {
@@ -75,7 +78,12 @@ const defaultHtmlFetcher: HtmlFetcher = async (input) => {
     timeoutMs: input.timeoutMs,
     signal: input.signal
   });
-  return { status: res.status, text: res.body.toString("utf8") };
+  const retryAfterMs = parseRetryAfter(res.headers["retry-after"]);
+  return {
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+    status: res.status,
+    text: res.body.toString("utf8")
+  };
 };
 
 function decodeDuckUrl(href: string): string {
@@ -116,11 +124,12 @@ export class DuckDuckGoAdapter implements ProviderAdapter {
     if (input.region) url.searchParams.set("kl", resolveDdgRegion(input.region, input.language));
     if (input.freshness) url.searchParams.set("df", FRESHNESS[input.freshness]);
 
-    let res: { status: number; text: string };
+    let res: { status: number; text: string; retryAfterMs?: number };
     try {
       res = await this.#fetcher({
         url: url.href,
         timeoutMs: context.timeoutMs,
+        ...(context.proxy ? { proxy: context.proxy } : {}),
         signal: context.signal
       });
     } catch (error) {
@@ -135,6 +144,7 @@ export class DuckDuckGoAdapter implements ProviderAdapter {
     if (res.status === 429 || res.status === 403 || res.status === 202) {
       throw new ProviderError({
         code: "rate_limited",
+        ...(res.retryAfterMs !== undefined ? { retryAfterMs: res.retryAfterMs } : {}),
         message: `DuckDuckGo returned HTTP ${res.status}`,
         httpStatus: res.status,
         retryable: true,

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
+import { channelHistory } from "../app/channel-history.js";
 import type { AppContainer } from "../app/container.js";
 import { SearchRequestSchema } from "../core/types.js";
 import { credentials, providers } from "../db/index.js";
@@ -54,6 +55,24 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
   const app = new Hono<AppEnv>();
   app.use("*", requireAdmin(container));
 
+  const pendingReports = new Map<string, ReturnType<typeof channelHistory>>();
+  app.get("/providers/history", async (c) => {
+    const window = z.enum(["1h", "24h", "7d"]).safeParse(c.req.query("window") ?? "24h");
+    if (!window.success) return jsonError(c, 400, "validation_error", "Invalid history window");
+    const period = window.data;
+    let report = pendingReports.get(period);
+    if (!report) {
+      report = channelHistory(
+        container.sqlite,
+        container.registry.catalog().map((p) => p.id),
+        period
+      ).finally(() => pendingReports.delete(period));
+      pendingReports.set(period, report);
+    }
+    c.header("Cache-Control", "no-store");
+    return c.json({ ...(await report), retentionDays: container.config.SEARCH_LOG_RETENTION_DAYS });
+  });
+
   app.get("/providers", async (c) => {
     const dbProviders = await container.db.select().from(providers);
     const pools = await container.keyPool.inspectAll();
@@ -82,7 +101,11 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
         credentialCount: pool.totalCredentials,
         activeCredentialCount: pool.availableCredentials,
         availableCredentialCount: pool.availableCredentials,
-        anonymousUsable: meta.credentialMode === "optional" && pool.availableCredentials === 0,
+        anonymousPausedUntil: cfg?.baseUrl ? null : container.proxyPool.pausedUntil(meta.id),
+        anonymousUsable:
+          meta.credentialMode === "optional" &&
+          pool.availableCredentials === 0 &&
+          (Boolean(cfg?.baseUrl) || !container.proxyPool.pausedUntil(meta.id)),
         unavailableReasons
       });
     }
@@ -111,7 +134,10 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
         circuitState: container.circuit.snapshot(meta.id).state,
         totalCredentials: items.length,
         availableCredentials: items.filter((i) => i.available).length,
-        anonymousUsable: meta.credentialMode === "optional" && items.every((i) => !i.available),
+        anonymousUsable:
+          meta.credentialMode === "optional" &&
+          items.every((i) => !i.available) &&
+          (Boolean(cfg?.baseUrl) || !container.proxyPool.pausedUntil(meta.id)),
         inflight: items.reduce((sum, i) => sum + i.usage.inflight, 0),
         rpmUsed: items.reduce((sum, i) => sum + i.usage.rpmUsed, 0),
         dailyUsed: items.reduce((sum, i) => sum + i.usage.dailyUsed, 0),
@@ -214,7 +240,8 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
     });
     const t0 = performance.now();
     try {
-      const output = await adapter.search(
+      const output = await container.proxyPool.search(
+        adapter,
         SearchRequestSchema.parse({ query: "SearchHub connectivity test", maxResults: 1 }),
         {
           ...(providerRow?.baseUrl ? { endpoint: providerRow.baseUrl } : {}),
@@ -447,7 +474,8 @@ export function createAdminProviderRoutes(container: AppContainer): Hono<AppEnv>
 
     const t0 = performance.now();
     try {
-      const output = await adapter.search(
+      const output = await container.proxyPool.search(
+        adapter,
         SearchRequestSchema.parse({ query: "SearchHub connectivity test", maxResults: 1 }),
         {
           credential: lease.secret,

@@ -1,3 +1,4 @@
+import { adapterCalls, countCalls } from "./attempts.js";
 import { createHmac, randomBytes } from "node:crypto";
 import type { AttemptRecord, FetchQualityNote, SearchResult } from "../core/types.js";
 /** Bounded rolling quality diagnostics: queries/scopes are HMAC-hashed; URLs/hosts are never stored. */
@@ -189,7 +190,9 @@ export class QualityStats {
       retries = 0,
       refinements = 0;
     attempts.forEach((attempt, index) => {
-      if (index > 0) retries += 1;
+      if (!adapterCalls(attempt)) return;
+      if (attempt.phase ? attempt.phase !== "primary" : index > 0) retries += 1;
+      if (attempt.cancelReason || attempt.status === "skipped") return;
       if ((attempt as AttemptWithRefinement).refinement === true) refinements += 1;
       if (attempt.status === "failure" || attempt.status === "timeout" || attempt.errorCode) {
         failures += 1;
@@ -205,7 +208,7 @@ export class QualityStats {
       similar,
       results,
       deduplicated: finite(input.deduplicatedCount, 1_000_000),
-      attempts: attempts.length,
+      attempts: countCalls(attempts),
       retries,
       refinements,
       failures,
