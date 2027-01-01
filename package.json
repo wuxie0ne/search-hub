@@ -19,14 +19,14 @@
     "check": "pnpm format:check && pnpm typecheck && pnpm test"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@types/better-sqlite3": "9.6.0",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@vitest/coverage-v8": "5.1.2",
     "better-sqlite3": "13.2.0",
     "drizzle-orm": "0.45.4",
-    "prettier": "3.10.1",
-    "tsx": "4.23.15",
+    "prettier": "3.10.3",
+    "tsx": "4.23.18",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   },
