@@ -9,16 +9,16 @@
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
-    "pinia": "4.1.0",
-    "vue": "3.5.46",
-    "vue-router": "5.6.0"
+    "pinia": "4.1.1",
+    "vue": "3.5.48",
+    "vue-router": "5.7.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
-    "@vitejs/plugin-vue": "6.1.1",
+    "@vitejs/plugin-vue": "6.1.2",
     "tailwindcss": "^4.3.5",
     "typescript": "6.0.3",
-    "vite": "8.4.1",
-    "vue-tsc": "3.3.14"
+    "vite": "8.4.6",
+    "vue-tsc": "3.4.5"
   }
 }
